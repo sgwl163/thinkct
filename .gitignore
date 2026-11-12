@@ -1,5 +1,6 @@
 *.zip
 .idea
+.openidea
 .user.ini
 .DS_Store
 pull.bat
