@@ -185,7 +185,7 @@
   const loadDataTable = async (res = {}) => {
     const params = { ...(searchFormRef.value?.formModel ?? {}), ...res, pagination: false };
     const dataSource = await List(params);
-    allTreeKeys.value = expandedKeys.value = dataSource.list.map((item) => item.id);
+    allTreeKeys.value = dataSource.list.map((item) => item.id);
     dataSource.list = convertListToTree(dataSource.list, 'id');
     return dataSource;
   };
