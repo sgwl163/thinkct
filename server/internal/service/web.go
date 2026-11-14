@@ -81,6 +81,26 @@ type (
 		// Status 更新友情链接状态
 		Status(ctx context.Context, in *webin.LinksStatusInp) (err error)
 	}
+	IWebNavMenu interface {
+		// Model 导航菜单ORM模型
+		Model(ctx context.Context, option ...*handler.Option) *gdb.Model
+		// List 获取导航菜单列表
+		List(ctx context.Context, in *webin.NavMenuListInp) (list []*webin.NavMenuListModel, totalCount int, err error)
+		// Export 导出导航菜单
+		Export(ctx context.Context, in *webin.NavMenuListInp) (err error)
+		// Edit 修改/新增导航菜单
+		Edit(ctx context.Context, in *webin.NavMenuEditInp) (err error)
+		// Delete 删除导航菜单
+		Delete(ctx context.Context, in *webin.NavMenuDeleteInp) (err error)
+		// MaxSort 获取导航菜单最大排序
+		MaxSort(ctx context.Context, in *webin.NavMenuMaxSortInp) (res *webin.NavMenuMaxSortModel, err error)
+		// View 获取导航菜单指定信息
+		View(ctx context.Context, in *webin.NavMenuViewInp) (res *webin.NavMenuViewModel, err error)
+		// Status 更新导航菜单状态
+		Status(ctx context.Context, in *webin.NavMenuStatusInp) (err error)
+		// TreeOption 获取导航菜单关系树选项
+		TreeOption(ctx context.Context) (nodes []tree.Node, err error)
+	}
 	IWebProducts interface {
 		// Model 产品管理ORM模型
 		Model(ctx context.Context, option ...*handler.Option) *gdb.Model
@@ -113,15 +133,35 @@ type (
 		// Status 更新标签管理状态
 		Status(ctx context.Context, in *webin.TagsStatusInp) (err error)
 	}
+	IWebWebCarousel interface {
+		// Model 站点轮播ORM模型
+		Model(ctx context.Context, option ...*handler.Option) *gdb.Model
+		// List 获取站点轮播列表
+		List(ctx context.Context, in *webin.WebCarouselListInp) (list []*webin.WebCarouselListModel, totalCount int, err error)
+		// Export 导出站点轮播
+		Export(ctx context.Context, in *webin.WebCarouselListInp) (err error)
+		// Edit 修改/新增站点轮播
+		Edit(ctx context.Context, in *webin.WebCarouselEditInp) (err error)
+		// Delete 删除站点轮播
+		Delete(ctx context.Context, in *webin.WebCarouselDeleteInp) (err error)
+		// MaxSort 获取站点轮播最大排序
+		MaxSort(ctx context.Context, in *webin.WebCarouselMaxSortInp) (res *webin.WebCarouselMaxSortModel, err error)
+		// View 获取站点轮播指定信息
+		View(ctx context.Context, in *webin.WebCarouselViewInp) (res *webin.WebCarouselViewModel, err error)
+		// Status 更新站点轮播状态
+		Status(ctx context.Context, in *webin.WebCarouselStatusInp) (err error)
+	}
 )
 
 var (
-	localWebArticle  IWebArticle
-	localWebChannel  IWebChannel
-	localWebFeedback IWebFeedback
-	localWebLinks    IWebLinks
-	localWebProducts IWebProducts
-	localWebTags     IWebTags
+	localWebArticle     IWebArticle
+	localWebChannel     IWebChannel
+	localWebFeedback    IWebFeedback
+	localWebLinks       IWebLinks
+	localWebNavMenu     IWebNavMenu
+	localWebProducts    IWebProducts
+	localWebTags        IWebTags
+	localWebWebCarousel IWebWebCarousel
 )
 
 func WebArticle() IWebArticle {
@@ -168,6 +208,17 @@ func RegisterWebLinks(i IWebLinks) {
 	localWebLinks = i
 }
 
+func WebNavMenu() IWebNavMenu {
+	if localWebNavMenu == nil {
+		panic("implement not found for interface IWebNavMenu, forgot register?")
+	}
+	return localWebNavMenu
+}
+
+func RegisterWebNavMenu(i IWebNavMenu) {
+	localWebNavMenu = i
+}
+
 func WebProducts() IWebProducts {
 	if localWebProducts == nil {
 		panic("implement not found for interface IWebProducts, forgot register?")
@@ -188,4 +239,15 @@ func WebTags() IWebTags {
 
 func RegisterWebTags(i IWebTags) {
 	localWebTags = i
+}
+
+func WebWebCarousel() IWebWebCarousel {
+	if localWebWebCarousel == nil {
+		panic("implement not found for interface IWebWebCarousel, forgot register?")
+	}
+	return localWebWebCarousel
+}
+
+func RegisterWebWebCarousel(i IWebWebCarousel) {
+	localWebWebCarousel = i
 }

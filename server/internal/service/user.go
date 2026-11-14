@@ -17,10 +17,11 @@ import (
 
 type (
 	IApiUser interface {
-		RechargeOptions(ctx context.Context, req *v1.RechargeOptionsReq) (*v1.RechargeOptionsRes, error)
+		RechargeOptions(ctx context.Context, _ *v1.RechargeOptionsReq) (*v1.RechargeOptionsRes, error)
 		RechargeCreate(ctx context.Context, req *v1.RechargeCreateReq) (*v1.RechargeCreateRes, error)
 		RechargeView(ctx context.Context, req *v1.RechargeViewReq) (*v1.RechargeViewRes, error)
 		RechargeList(ctx context.Context, req *v1.RechargeListReq) (*v1.RechargeListRes, error)
+		// RechargeNotify 仅由验签后的支付网关调用；订单锁保证重复通知不重复入账。
 		RechargeNotify(ctx context.Context, in *payin.NotifyCallFuncInp) error
 		Login(ctx context.Context, req *v1.LoginReq) (res *v1.LoginRes, err error)
 		Info(ctx context.Context, _ *v1.InfoReq) (res *v1.InfoRes, err error)

@@ -941,5 +941,6 @@ func (s *sApiSite) Feedback(ctx context.Context, in sitein.FeedbackInp) (res *si
 		return nil, gerror.Wrap(err, "提交留言失败，请稍后重试")
 	}
 
+	notifyFeedback(ctx, in, now)
 	return &sitein.FeedbackModel{}, nil
 }

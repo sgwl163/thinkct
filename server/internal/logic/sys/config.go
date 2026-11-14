@@ -437,6 +437,15 @@ func (s *sSysConfig) GetConfigByGroup(ctx context.Context, in *sysin.GetConfigIn
 		}
 	}
 
+	if in.Group == "smtp" {
+		if res.List == nil {
+			res.List = make(g.Map)
+		}
+		res.List["smtpTemplate"], err = feedbackTemplateDefaults(gconv.String(res.List["smtpTemplate"]))
+		if err != nil {
+			return nil, gerror.Wrap(err, "邮件模板配置格式错误")
+		}
+	}
 	res.List = simple.FilterMaskDemo(ctx, res.List)
 	return
 }

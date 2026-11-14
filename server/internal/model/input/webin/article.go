@@ -95,10 +95,6 @@ func (in *ArticleEditInp) Filter(ctx context.Context) (err error) {
 	if err := g.Validator().Rules("required").Data(in.ChannelId).Messages("频道不能为空").Run(ctx); err != nil {
 		return err.Current()
 	}
-	// 验证副频道
-	if err := g.Validator().Rules("required").Data(in.ChannelIds).Messages("副频道不能为空").Run(ctx); err != nil {
-		return err.Current()
-	}
 	// 验证标题样式
 	// if err := g.Validator().Rules("required").Data(in.TitleStyle).Messages("标题样式不能为空").Run(ctx); err != nil {
 	// 	return err.Current()
@@ -107,10 +103,6 @@ func (in *ArticleEditInp) Filter(ctx context.Context) (err error) {
 	// if err := g.Validator().Rules("required").Data(in.Flag).Messages("标志:top=置顶,hot=热门,recommend=推荐,new=最新不能为空").Run(ctx); err != nil {
 	// 	return err.Current()
 	// }
-	// 验证封面图片
-	if err := g.Validator().Rules("required").Data(in.Images).Messages("封面图片不能为空").Run(ctx); err != nil {
-		return err.Current()
-	}
 	// 验证SEO标题
 	// if err := g.Validator().Rules("required").Data(in.Seotitle).Messages("SEO标题不能为空").Run(ctx); err != nil {
 	// 	return err.Current()

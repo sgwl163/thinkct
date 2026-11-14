@@ -97,10 +97,17 @@ export const columns = [
     ellipsis: { tooltip: true },
   },
   {
-    title: '联系方式',
+    title: '手机号',
     key: 'phone',
     align: 'left',
     width: 140,
+    ellipsis: { tooltip: true },
+  },
+  {
+    title: '邮箱',
+    key: 'email',
+    align: 'left',
+    width: 180,
     ellipsis: { tooltip: true },
   },
   {
@@ -115,13 +122,6 @@ export const columns = [
     key: 'content',
     align: 'left',
     width: 260,
-    ellipsis: { tooltip: true },
-  },
-  {
-    title: '回复内容',
-    key: 'answer',
-    align: 'left',
-    width: 220,
     ellipsis: { tooltip: true },
   },
   {

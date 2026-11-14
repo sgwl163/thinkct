@@ -1,7 +1,8 @@
 <template>
   <div>
     <n-modal
-      v-model:show="showModal"
+      :show="showModal"
+      @update:show="(value) => { if (!value) requestClose(); }"
       :mask-closable="false"
       :show-icon="false"
       preset="dialog"
@@ -42,7 +43,7 @@
                         </n-input-group>
                       </n-form-item>
                     </n-gi>
-                    <n-gi :span="1">
+                    <n-gi :span="2">
                       <n-form-item label="所属频道" path="channelId">
                         <n-tree-select
                           v-model:value="formValue.channelId"
@@ -56,11 +57,11 @@
                         />
                       </n-form-item>
                     </n-gi>
-                    <n-gi :span="1">
+                    <n-gi :span="2">
                       <n-form-item label="副频道" path="channelIds">
                         <n-tree-select
                           :value="channelIdsArray"
-                          :options="channelOptions"
+                          :options="secondaryChannelOptions"
                           key-field="id"
                           label-field="name"
                           children-field="children"
@@ -78,13 +79,14 @@
                           <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                             <UploadImage v-model:value="formValue.image" :max-number="1" />
                             <UploadImage
+                              v-if="formValue.image || imagesArray.length > 0"
                               :value="imagesArray"
                               :max-number="20"
                               @update:value="onImagesChange"
                             />
                           </div>
                           <n-text depth="3" style="font-size: 12px; margin-top: 6px; display: block">
-                            建议尺寸 800x800，第一张为封面，后面紧跟着为图集图片
+                            左侧为文章封面，右侧可追加图集，建议尺寸 800×800
                           </n-text>
                         </div>
                       </n-form-item>
@@ -95,8 +97,8 @@
                 <!-- 文章内容 -->
                 <div class="section-block">
                   <div class="section-title">文章内容</div>
-                  <n-form-item :show-label="false" path="content">
-                    <Editor v-model:value="formValue.content" style="width: 100%; min-height: 500px" />
+                  <n-form-item label="文章内容" path="content">
+                    <Editor class="article-content-editor" v-model:value="formValue.content" />
                   </n-form-item>
                 </div>
 
@@ -205,7 +207,7 @@
       </n-scrollbar>
       <template #action>
         <n-space>
-          <n-button @click="closeForm">取消</n-button>
+          <n-button @click="requestClose">取消</n-button>
           <n-button type="primary" :loading="formBtnLoading" @click="confirmForm">保存</n-button>
         </n-space>
       </template>
@@ -215,18 +217,20 @@
 
 <script lang="ts" setup>
   import { computed, ref, watch } from 'vue';
-  import { cloneDeep } from 'lodash-es';
+  import { cloneDeep, isEqual } from 'lodash-es';
   import { Edit, View } from '@/api/web/article';
   import { TreeOption as ChannelTreeOption } from '@/api/web/channel';
-  import { List as TagsList } from '@/api/web/tags';
+  import { List as TagsList, Edit as TagsEdit } from '@/api/web/tags';
   import { State, newState, rules, articleFlagOptions, articleStatusOptions, targetOptions } from './model';
   import Editor from '@/components/Editor/editor.vue';
   import { useProjectSettingStore } from '@/store/modules/projectSetting';
-  import { useMessage } from 'naive-ui';
+  import { useDialog, useMessage } from 'naive-ui';
   import { adaModalWidth } from '@/utils/hotgo';
 
   const emit = defineEmits(['reloadTable']);
   const message = useMessage();
+  const dialog = useDialog();
+  const initialValue = ref<State>(newState(null));
   const settingStore = useProjectSettingStore();
   const loading = ref(false);
   const showModal = ref(false);
@@ -250,9 +254,24 @@ loadChannelOptions();
     if (!v) return [];
     return v.split(',').map((s) => Number(s.trim())).filter(Boolean);
   });
-  function onChannelIdsChange(list: number[]) {
-    formValue.value.channelIds = list ? list.join(',') : '';
+  function onChannelIdsChange(list: number[] | null) {
+    formValue.value.channelIds = [...new Set(list ?? [])]
+      .filter((id) => id !== formValue.value.channelId)
+      .join(',');
   }
+
+  watch(() => formValue.value.channelId, () => {
+    onChannelIdsChange(channelIdsArray.value);
+  }, { flush: 'sync' });
+
+  const secondaryChannelOptions = computed(() => {
+    const excludePrimary = (options: any[]): any[] => options.map((option) => ({
+      ...option,
+      disabled: option.disabled || option.id === formValue.value.channelId,
+      ...(option.children ? { children: excludePrimary(option.children) } : {}),
+    }));
+    return excludePrimary(channelOptions.value);
+  });
 
   // 标签选项
   const tagsOptions = ref<{ label: string; value: string }[]>([]);
@@ -318,8 +337,10 @@ loadChannelOptions();
             innerChain: 0,
             documentCount: 0
           });
-        } catch (e) {
-          console.error("添加新标签失败:", e);
+          tagsOptions.value.push({ label: newTag, value: newTag });
+        } catch {
+          message.error(`标签“${newTag}”创建失败，请重试`);
+          return;
         }
       }
       if (newTags.length > 0) {
@@ -356,6 +377,21 @@ loadChannelOptions();
     });
   }
 
+  function requestClose() {
+    if (formBtnLoading.value) return;
+    if (loading.value || isEqual(formValue.value, initialValue.value)) {
+      closeForm();
+      return;
+    }
+    dialog.warning({
+      title: '放弃修改？',
+      content: '当前内容尚未保存，关闭后将丢失修改。',
+      positiveText: '放弃修改',
+      negativeText: '继续编辑',
+      onPositiveClick: closeForm,
+    });
+  }
+
   function closeForm() {
     showModal.value = false;
     loading.value = false;
@@ -365,6 +401,7 @@ loadChannelOptions();
     showModal.value = true;
     if (!state || state.id < 1) {
       formValue.value = newState(state);
+      initialValue.value = cloneDeep(formValue.value);
       return;
     }
     loading.value = true;
@@ -377,6 +414,8 @@ loadChannelOptions();
           }
         }
         formValue.value = newState(res);
+        onChannelIdsChange(channelIdsArray.value);
+        initialValue.value = cloneDeep(formValue.value);
       })
       .finally(() => {
         loading.value = false;
@@ -408,6 +447,12 @@ loadChannelOptions();
     border: 1px solid #efeff5;
     border-radius: 6px;
     padding: 16px 20px 4px;
+  }
+
+  :deep(.article-content-editor),
+  :deep(.article-content-editor .ql-container),
+  :deep(.article-content-editor .ql-editor) {
+    min-height: 500px;
   }
 
   .section-title {

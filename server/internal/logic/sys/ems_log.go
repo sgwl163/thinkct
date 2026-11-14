@@ -11,16 +11,17 @@ import (
 	"hotgo/internal/consts"
 	"hotgo/internal/dao"
 	"hotgo/internal/library/contexts"
-	"hotgo/internal/library/ems"
 	"hotgo/internal/library/location"
 	"hotgo/internal/model"
 	"hotgo/internal/model/entity"
 	"hotgo/internal/model/input/sysin"
 	"hotgo/internal/service"
 	"hotgo/utility/charset"
+	"hotgo/utility/mail"
 	"hotgo/utility/simple"
 	"hotgo/utility/useragent"
 	"hotgo/utility/validate"
+	"strings"
 	"time"
 
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -180,7 +181,7 @@ func (s *sSysEmsLog) Send(ctx context.Context, in *sysin.SendEmsInp) (err error)
 		subject = simple.AppName(ctx)
 	}
 
-	err = ems.Send(config, in.Email, subject, in.Content)
+	err = mail.Send(config, in.Email, subject, in.Content)
 	if err != nil {
 		return
 	}
@@ -201,15 +202,24 @@ func (s *sSysEmsLog) Send(ctx context.Context, in *sysin.SendEmsInp) (err error)
 
 func (s *sSysEmsLog) newView(ctx context.Context, in *sysin.SendEmsInp, config *model.EmailConfig) (view *gview.View, err error) {
 	view = gview.New()
+	paths := g.Cfg().MustGet(ctx, "viewer.paths").Strings()
+	if len(paths) > 0 {
+		err = view.SetPath(paths[0])
+		if err != nil {
+			return
+		}
+	}
 	err = view.SetConfig(gview.Config{
+		AutoEncode: in.Event == consts.EmsTemplateFeedback,
+		Paths:      paths,
 		Delimiters: g.Cfg().MustGet(ctx, "viewer.delimiters").Strings(),
 	})
 	if err != nil {
 		return
 	}
 
-	// 富文本为自定义内容，可能不需要变量
-	if in.Event == consts.EmsTemplateText {
+	// 富文本与留言通知的变量由调用方提供，无需加载验证码环境。
+	if in.Event == consts.EmsTemplateText || in.Event == consts.EmsTemplateFeedback {
 		return
 	}
 
@@ -304,14 +314,25 @@ func (s *sSysEmsLog) GetTemplate(ctx context.Context, template string, config *m
 	}
 
 	if len(config.Template) == 0 {
+		if template == consts.EmsTemplateFeedback {
+			return "email/feedback.html", nil
+		}
 		err = gerror.New("管理员还没有配置任何模板！")
 		return
 	}
 
 	for _, v := range config.Template {
-		if v.Key == template {
-			return v.Value, nil
+		if v != nil && v.Key == template {
+			if template == consts.EmsTemplateFeedback && strings.TrimSpace(v.Value) == "" {
+				return "", gerror.New("留言通知邮件模板路径不能为空")
+			}
+			// 兼容数据库中的旧路径，按模板根目录解析，避免打包资源重复拼接目录。
+			path := strings.TrimPrefix(strings.ReplaceAll(v.Value, `\`, `/`), "./")
+			return strings.TrimPrefix(path, "resource/template/"), nil
 		}
+	}
+	if template == consts.EmsTemplateFeedback {
+		return "email/feedback.html", nil
 	}
 	return
 }
@@ -322,8 +343,8 @@ func (s *sSysEmsLog) AllowSend(ctx context.Context, models *entity.SysEmsLog, co
 		return
 	}
 
-	// 富文本事件不限制
-	if models.Event == consts.EmsTemplateText {
+	// 富文本和留言通知不受验证码发送频率限制。
+	if models.Event == consts.EmsTemplateText || models.Event == consts.EmsTemplateFeedback {
 		return
 	}
 
@@ -373,7 +394,7 @@ func (s *sSysEmsLog) VerifyCode(ctx context.Context, in *sysin.VerifyEmsCodeInp)
 		return
 	}
 
-	if in.Event == consts.EmsTemplateResetPwd || in.Event == consts.EmsTemplateText {
+	if in.Event == consts.EmsTemplateResetPwd || in.Event == consts.EmsTemplateText || in.Event == consts.EmsTemplateFeedback {
 		err = gerror.Newf("事件类型无需验证:%v", in.Event)
 		return
 	}

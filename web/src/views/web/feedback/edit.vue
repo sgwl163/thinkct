@@ -19,14 +19,11 @@
             :label-width="90"
             class="py-4"
           >
-            <n-grid cols="1 s:1 m:2 l:2 xl:2 2xl:2" responsive="screen" :x-gap="12">
-              <n-gi span="2">
-                <n-divider title-placement="left">联系信息</n-divider>
-              </n-gi>
+            <n-grid cols="1 s:1 m:1 l:1 xl:1 2xl:1" responsive="screen">
               <n-gi span="1">
-                <n-form-item label="姓名" path="name">
+                <n-form-item label="联系人" path="name">
                   <n-input
-                    placeholder="请输入姓名"
+                    placeholder="请输入联系人姓名"
                     v-model:value="formValue.name"
                     :disabled="formValue.id > 0"
                   />
@@ -59,10 +56,7 @@
                   />
                 </n-form-item>
               </n-gi>
-              <n-gi span="2">
-                <n-divider title-placement="left">用户反馈</n-divider>
-              </n-gi>
-              <n-gi span="2">
+              <n-gi span="1">
                 <n-form-item label="反馈内容" path="content">
                   <n-input
                     v-model:value="formValue.content"
@@ -73,10 +67,7 @@
                   />
                 </n-form-item>
               </n-gi>
-              <n-gi span="2">
-                <n-divider title-placement="left">处理结果</n-divider>
-              </n-gi>
-              <n-gi span="2">
+              <n-gi span="1">
                 <n-form-item label="回复内容" path="answer">
                   <n-input
                     v-model:value="formValue.answer"
@@ -88,11 +79,13 @@
               </n-gi>
               <n-gi span="1">
                 <n-form-item label="处理状态" path="status">
-                  <n-select
-                    v-model:value="formValue.status"
-                    :options="feedbackStatusOptions"
-                    placeholder="请选择处理状态"
-                  />
+                  <div class="w-[200px] max-w-full">
+                    <n-select
+                      v-model:value="formValue.status"
+                      :options="feedbackStatusOptions"
+                      placeholder="请选择处理状态"
+                    />
+                  </div>
                 </n-form-item>
               </n-gi>
             </n-grid>

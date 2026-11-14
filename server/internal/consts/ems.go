@@ -16,6 +16,7 @@ const (
 	EmsTemplateResetPwd = "resetPwd" // 重置密码
 	EmsTemplateBind     = "bind"     // 绑定邮箱
 	EmsTemplateCash     = "cash"     // 申请提现
+	EmsTemplateFeedback = "feedback" // 网站留言通知
 )
 
 var EmsSubjectMap = g.MapStrStr{
@@ -26,6 +27,7 @@ var EmsSubjectMap = g.MapStrStr{
 	EmsTemplateResetPwd: "重置密码",
 	EmsTemplateBind:     "绑定邮箱验证码",
 	EmsTemplateCash:     "申请提现验证码",
+	EmsTemplateFeedback: "网站留言通知",
 }
 
 // IsCodeEmsTemplate 是否是验证码类型的模板

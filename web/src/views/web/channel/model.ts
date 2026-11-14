@@ -135,22 +135,6 @@ export const columns = [
     },
   },
   {
-    title: '访问策略',
-    key: 'allowVisitGroups',
-    align: 'center',
-    width: 100,
-    render(row: State) {
-      const label =
-        visitGroupOptions.find((option) => option.value === row.allowVisitGroups)?.label ??
-        row.allowVisitGroups;
-      return h(
-        NTag,
-        { size: 'small', type: row.allowVisitGroups === 'user' ? 'warning' : 'info' },
-        { default: () => label }
-      );
-    },
-  },
-  {
     title: '权重',
     key: 'weigh',
     align: 'center',
