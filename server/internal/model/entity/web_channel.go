@@ -11,7 +11,7 @@ type WebChannel struct {
 	Level            int    `json:"level"            orm:"level"              description:"tree"`
 	Tree             string `json:"tree"             orm:"tree"               description:"关系树"`
 	Model            string `json:"model"            orm:"model"              description:"模型"`
-	Type             string `json:"type"             orm:"type"               description:"类型:cover=封面频道,list=列表频道,link=跳转链接"`
+	Type             string `json:"type"             orm:"type"               description:"类型:cover=封面频道,list=列表频道,page=单页频道,link=跳转链接"`
 	Name             string `json:"name"             orm:"name"               description:"频道名称"`
 	Diyname          string `json:"diyname"          orm:"diyname"            description:"自定义名称"`
 	Template         string `json:"template"         orm:"template"           description:"模板地址"`
@@ -25,4 +25,5 @@ type WebChannel struct {
 	Status           uint   `json:"status"           orm:"status"             description:"状态:0=禁用,1=启用"`
 	UpdateTime       uint64 `json:"updateTime"       orm:"update_time"        description:"修改时间"`
 	CreateTime       uint64 `json:"createTime"       orm:"create_time"        description:"创建时间"`
+	Content          string `json:"content"          orm:"content"            description:"单页富文本内容"`
 }

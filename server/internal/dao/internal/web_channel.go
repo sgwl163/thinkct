@@ -26,7 +26,7 @@ type WebChannelColumns struct {
 	Level            string // tree
 	Tree             string // 关系树
 	Model            string // 模型
-	Type             string // 类型:cover=封面频道,list=列表频道,link=跳转链接
+	Type             string // 类型:cover=封面频道,list=列表频道,page=单页频道,link=跳转链接
 	Name             string // 频道名称
 	Diyname          string // 自定义名称
 	Template         string // 模板地址
@@ -40,6 +40,7 @@ type WebChannelColumns struct {
 	Status           string // 状态:0=禁用,1=启用
 	UpdateTime       string // 修改时间
 	CreateTime       string // 创建时间
+	Content          string // 单页富文本内容
 }
 
 // webChannelColumns holds the columns for the table hg_web_channel.
@@ -63,6 +64,7 @@ var webChannelColumns = WebChannelColumns{
 	Status:           "status",
 	UpdateTime:       "update_time",
 	CreateTime:       "create_time",
+	Content:          "content",
 }
 
 // NewWebChannelDao creates and returns a new DAO object for table data access.

@@ -65,7 +65,7 @@
 </template>
 
 <script lang="ts" setup>
-  import { ref, unref, computed, onMounted } from 'vue';
+  import { ref, unref, computed, onMounted, onUnmounted } from 'vue';
   import { Logo } from './components/Logo';
   import { TabsView } from './components/TagsView';
   import { MainView } from './components/Main';
@@ -93,15 +93,23 @@
   const i18nStore = useI18nStore();
 
   const navMode = getNavMode;
-
-  const collapsed = ref<boolean>(false);
-
-  const { mobileWidth, menuWidth } = unref(getMenuSetting);
-
   const isMobile = computed<boolean>({
     get: () => settingStore.getIsMobile,
-    set: (val) => settingStore.setIsMobile(val),
+    set: (value) => settingStore.setIsMobile(value),
   });
+  const mobileMenuOpen = ref(false);
+  // 仅为公共头部保留兼容接口：桌面切换折叠，移动端切换抽屉。
+  const collapsed = computed<boolean>({
+    get: () => (isMobile.value ? mobileMenuOpen.value : settingStore.menuSetting.collapsed),
+    set: (value) => {
+      if (isMobile.value) {
+        mobileMenuOpen.value = value;
+      } else {
+        settingStore.menuSetting.collapsed = value;
+      }
+    },
+  });
+  const { mobileWidth, menuWidth } = unref(getMenuSetting);
 
   const fixedHeader = computed(() => {
     const { fixed } = unref(getHeaderSetting);
@@ -159,26 +167,19 @@
 
   // 控制显示或隐藏移动端侧边栏
   const showSideDrawder = computed({
-    get: () => isMobile.value && collapsed.value,
-    set: (val) => (collapsed.value = val),
+    get: () => isMobile.value && mobileMenuOpen.value,
+    set: (value) => (mobileMenuOpen.value = value),
   });
 
-  //判断是否触发移动端模式
   const checkMobileMode = () => {
-    if (document.body.clientWidth <= mobileWidth) {
-      isMobile.value = true;
-    } else {
-      isMobile.value = false;
+    const nextIsMobile = document.body.clientWidth <= mobileWidth;
+    if (nextIsMobile !== isMobile.value) {
+      isMobile.value = nextIsMobile;
+      mobileMenuOpen.value = false;
     }
-    collapsed.value = false;
   };
 
   const watchWidth = () => {
-    const Width = document.body.clientWidth;
-    if (Width <= 950) {
-      collapsed.value = true;
-    } else collapsed.value = false;
-
     checkMobileMode();
   };
 
@@ -189,6 +190,10 @@
     //挂载在 window 方便与在js中使用
     window['$loading'] = useLoadingBar();
     window['$loading'].finish();
+  });
+
+  onUnmounted(() => {
+    window.removeEventListener('resize', watchWidth);
   });
 </script>
 

@@ -27,10 +27,10 @@ type HomeReq struct {
 
 type HomeRes struct {
 	Carousels        []*sitein.CarouselItem `json:"carousels" dc:"首页轮播列表，无数据时返回空数组"`
-	ProductsChannels interface{} `json:"productsChannels" dc:"产品中心分类"`
-	CasesChannels    interface{} `json:"casesChannels" dc:"经典案例分类"`
-	NewsChannels     interface{} `json:"newsChannels" dc:"新闻中心分类"`
-	Links            interface{} `json:"links" dc:"友情链接列表"`
+	ProductsChannels interface{}            `json:"productsChannels" dc:"产品中心分类"`
+	CasesChannels    interface{}            `json:"casesChannels" dc:"经典案例分类"`
+	NewsChannels     interface{}            `json:"newsChannels" dc:"新闻中心分类"`
+	Links            interface{}            `json:"links" dc:"友情链接列表"`
 }
 
 type ChannelReq struct {
@@ -41,13 +41,14 @@ type ChannelReq struct {
 }
 
 type ChannelRes struct {
-	Channel     interface{} `json:"channel" dc:"当前栏目信息"`
-	Breadcrumb  interface{} `json:"breadcrumb" dc:"面包屑导航"`
-	List        interface{} `json:"list" dc:"关联的文章或产品列表"`
-	Total       int         `json:"total" dc:"关联数据的总记录数"`
-	Page        int         `json:"page" dc:"当前页码"`
-	RelatedList interface{} `json:"relatedList" dc:"相关分类(同级栏目)"`
-	HotList     interface{} `json:"hotList" dc:"热门内容"`
+	Channel     interface{}                `json:"channel" dc:"当前栏目信息"`
+	Breadcrumb  interface{}                `json:"breadcrumb" dc:"面包屑导航"`
+	List        interface{}                `json:"list" dc:"关联的文章或产品列表"`
+	Total       int                        `json:"total" dc:"关联数据的总记录数"`
+	Page        int                        `json:"page" dc:"当前页码"`
+	PageContent *sitein.ChannelPageContent `json:"pageContent,omitempty" dc:"单页内容，仅单页频道返回"`
+	RelatedList interface{}                `json:"relatedList" dc:"相关分类(同级栏目)"`
+	HotList     interface{}                `json:"hotList" dc:"热门内容"`
 }
 
 type ContentReq struct {

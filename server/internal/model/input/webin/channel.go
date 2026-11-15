@@ -66,9 +66,14 @@ type ChannelInsertFields struct {
 // ChannelEditInp 修改/新增栏目管理
 type ChannelEditInp struct {
 	entity.WebChannel
+	Content *string `json:"content" dc:"单页富文本内容，未提供时保留原正文，允许清空"`
 }
 
 func (in *ChannelEditInp) Filter(ctx context.Context) (err error) {
+	if in.Content != nil {
+		content := channelPageHTMLPolicy.Sanitize(*in.Content)
+		in.Content = &content
+	}
 	// 验证类型:cover=封面频道,list=列表频道,link=跳转链接
 	if err := g.Validator().Rules("required").Data(in.Type).Messages("类型:cover=封面频道,list=列表频道,link=跳转链接不能为空").Run(ctx); err != nil {
 		return err.Current()
@@ -82,7 +87,7 @@ func (in *ChannelEditInp) Filter(ctx context.Context) (err error) {
 			return err.Current()
 		}
 		switch in.Diyname {
-		case "about", "auth", "api", "forum", "login", "register", "forgot-password", "user", "storage", "assets", "images", "_next", "testauth", "search":
+		case "auth", "api", "forum", "login", "register", "forgot-password", "user", "storage", "assets", "images", "_next", "testauth", "search":
 			return gerror.New("栏目别名与系统保留路径冲突，请更换其他别名")
 		}
 		if err := g.Validator().Rules("regex:^[a-z]([a-z0-9-]*[a-z0-9])?$").Data(in.Diyname).Messages("栏目别名须以小写字母开头，只能包含小写字母、数字和连字符，不能以连字符结尾或为纯数字").Run(ctx); err != nil {
@@ -93,25 +98,34 @@ func (in *ChannelEditInp) Filter(ctx context.Context) (err error) {
 	if err := g.Validator().Rules("required").Data(in.Name).Messages("频道名称不能为空").Run(ctx); err != nil {
 		return err.Current()
 	}
-	// 验证模型
-	if err := g.Validator().Rules("required").Data(in.Model).Messages("模型不能为空").Run(ctx); err != nil {
-		return err.Current()
-	}
-	// 验证模板地址
-	if err := g.Validator().Rules("required").Data(in.Template).Messages("模板地址不能为空").Run(ctx); err != nil {
-		return err.Current()
+	switch in.Type {
+	case consts.WebChannelTypePage:
+		if in.Template == "" {
+			in.Template = "default"
+		}
+	case consts.WebChannelTypeLink:
+		if err := g.Validator().Rules("required").Data(in.Url).Messages("跳转链接不能为空").Run(ctx); err != nil {
+			return err.Current()
+		}
+	case consts.WebChannelTypeCover, consts.WebChannelTypeList:
+		if err := g.Validator().Rules("required").Data(in.Model).Messages("模型不能为空").Run(ctx); err != nil {
+			return err.Current()
+		}
+		if err := g.Validator().Rules("required").Data(in.Template).Messages("模板地址不能为空").Run(ctx); err != nil {
+			return err.Current()
+		}
+	default:
+		return gerror.New("频道类型不正确")
 	}
 	// 跳转链接、跳转方式和访问策略为可选项
-	// 验证SEO标题
-	if err := g.Validator().Rules("required").Data(in.Seotitle).Messages("SEO标题不能为空").Run(ctx); err != nil {
+	// SEO信息可选，长度与频道表字段保持一致。
+	if err := g.Validator().Rules("max-length:255").Data(in.Seotitle).Messages("SEO标题长度不能超过255个字符").Run(ctx); err != nil {
 		return err.Current()
 	}
-	// 验证关键词
-	if err := g.Validator().Rules("required").Data(in.Keywords).Messages("关键词不能为空").Run(ctx); err != nil {
+	if err := g.Validator().Rules("max-length:255").Data(in.Keywords).Messages("关键词长度不能超过255个字符").Run(ctx); err != nil {
 		return err.Current()
 	}
-	// 验证描述
-	if err := g.Validator().Rules("required").Data(in.Description).Messages("描述不能为空").Run(ctx); err != nil {
+	if err := g.Validator().Rules("max-length:255").Data(in.Description).Messages("描述长度不能超过255个字符").Run(ctx); err != nil {
 		return err.Current()
 	}
 	// 验证状态:0=禁用,1=启用
@@ -146,8 +160,15 @@ func (in *ChannelViewInp) Filter(ctx context.Context) (err error) {
 	return
 }
 
-type ChannelViewModel struct {
+// ChannelMetadata 频道配置及公开元信息，不序列化单页正文。
+type ChannelMetadata struct {
 	entity.WebChannel
+	Content *string `json:"content,omitempty" orm:"-"`
+}
+
+type ChannelViewModel struct {
+	ChannelMetadata
+	Content *string `json:"content,omitempty" orm:"-" dc:"单页富文本内容，仅后台单页详情返回"`
 }
 
 // ChannelListInp 获取栏目管理列表

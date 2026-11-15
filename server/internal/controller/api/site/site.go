@@ -72,6 +72,7 @@ func (c *cSite) Channel(ctx context.Context, req *v1.ChannelReq) (res *v1.Channe
 	res.List = data.List
 	res.Total = data.Total
 	res.Page = data.Page
+	res.PageContent = data.PageContent
 	res.RelatedList = data.RelatedList
 	res.HotList = data.HotList
 	return res, nil

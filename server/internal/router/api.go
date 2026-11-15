@@ -26,11 +26,11 @@ import (
 func Api(ctx context.Context, group *ghttp.RouterGroup) {
 	group.Group(simple.RouterPrefix(ctx, consts.AppApi), func(group *ghttp.RouterGroup) {
 		group.Bind(
-			pay.NewV1(),  // 支付异步通知
-			site.NewV1(), // 前台首页
+			pay.NewV1(), // 支付异步通知
 		)
 		group.Group("/", func(group *ghttp.RouterGroup) {
 			group.Middleware(service.Middleware().OptionalApiAuth)
+			group.Bind(site.NewV1())        // 前台站点支持可选会员身份
 			group.Bind(forum.NewPublicV1()) // 社区公开查询
 		})
 		group.Middleware(service.Middleware().ApiAuth)

@@ -5,45 +5,31 @@
         <n-spin :show="loading" description="请稍候...">
           <n-descriptions label-placement="left" class="py-2" :column="1">
             <n-descriptions-item>
-              <template #label>
-                上级频道
-              </template>
+              <template #label> 上级频道 </template>
               {{ formValue.pid }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                模型
-              </template>
+              <template #label> 模型 </template>
               {{ formValue.model }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                类型:cover=封面频道,list=列表频道,link=跳转链接
-              </template>
-              {{ formValue.type }}
+              <template #label> 类型 </template>
+              {{ dict.getLabel('WebChannelTypeOptions', formValue.type) }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                频道名称
-              </template>
+              <template #label> 频道名称 </template>
               {{ formValue.name }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                自定义名称
-              </template>
+              <template #label> 自定义名称 </template>
               {{ formValue.diyname }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                模板地址
-              </template>
+              <template #label> 模板地址 </template>
               {{ formValue.template }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                跳转链接
-              </template>
+              <template #label> 跳转链接 </template>
               {{ formValue.url }}
             </n-descriptions-item>
             <n-descriptions-item>
@@ -53,54 +39,40 @@
               {{ formValue.target }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                SEO标题
-              </template>
+              <template #label> SEO标题 </template>
               {{ formValue.seotitle }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                关键词
-              </template>
+              <template #label> 关键词 </template>
               {{ formValue.keywords }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                描述
-              </template>
+              <template #label> 描述 </template>
               {{ formValue.description }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                访问策略:all=全部,user=仅会员
-              </template>
+              <template #label> 访问策略:all=全部,user=仅会员 </template>
               {{ formValue.allowVisitGroups }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                权重
-              </template>
+              <template #label> 权重 </template>
               {{ formValue.weigh }}
             </n-descriptions-item>
             <n-descriptions-item label="状态:0=禁用,1=启用">
               <n-tag
-            :type="dict.getType('sys_normal_disable', formValue.status)"
-            size="small"
-            class="min-left-space"
-          >
+                :type="dict.getType('sys_normal_disable', formValue.status)"
+                size="small"
+                class="min-left-space"
+              >
                 {{ dict.getLabel('sys_normal_disable', formValue.status) }}
               </n-tag>
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                修改时间
-              </template>
+              <template #label> 修改时间 </template>
               {{ formValue.updateTime }}
             </n-descriptions-item>
             <n-descriptions-item>
-              <template #label>
-                创建时间
-              </template>
+              <template #label> 创建时间 </template>
               {{ formValue.createTime }}
             </n-descriptions-item>
           </n-descriptions>

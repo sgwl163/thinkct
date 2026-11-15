@@ -2,6 +2,7 @@ package sitein
 
 import (
 	"hotgo/internal/model/entity"
+	"hotgo/internal/model/input/webin"
 )
 
 // IndexInp 获取首页数据入参
@@ -36,13 +37,13 @@ type HomeInp struct {
 
 // ProductChannelModel 带有产品列表的分类结构
 type ProductChannelModel struct {
-	*entity.WebChannel
+	*webin.ChannelMetadata
 	List []*entity.ShopProduct `json:"list"`
 }
 
 // ArticleChannelModel 带有文章列表的分类结构
 type ArticleChannelModel struct {
-	*entity.WebChannel
+	*webin.ChannelMetadata
 	List []*entity.WebArticle `json:"list"`
 }
 
@@ -77,13 +78,19 @@ type ChannelInp struct {
 
 // ChannelModel 获取前台栏目列表出参
 type ChannelModel struct {
-	Channel     *entity.WebChannel   `json:"channel"`
-	Breadcrumb  []*entity.WebChannel `json:"breadcrumb"`
-	List        interface{}          `json:"list"`
-	Total       int                  `json:"total"`
-	Page        int                  `json:"page"`
-	RelatedList []*entity.WebChannel `json:"relatedList"`
-	HotList     interface{}          `json:"hotList"`
+	Channel     *webin.ChannelMetadata   `json:"channel"`
+	Breadcrumb  []*webin.ChannelMetadata `json:"breadcrumb"`
+	List        interface{}              `json:"list"`
+	Total       int                      `json:"total"`
+	Page        int                      `json:"page"`
+	PageContent *ChannelPageContent      `json:"pageContent,omitempty"`
+	RelatedList []*webin.ChannelMetadata `json:"relatedList"`
+	HotList     interface{}              `json:"hotList"`
+}
+
+// ChannelPageContent 单页公开内容，不包含管理字段。
+type ChannelPageContent struct {
+	Content string `json:"content"`
 }
 
 // ContentInp 获取内容详情入参
@@ -107,14 +114,14 @@ type ContentAuthor struct {
 
 // ContentModel 获取内容详情出参
 type ContentModel struct {
-	Content     interface{}          `json:"content"`
-	Author      *ContentAuthor       `json:"author"`
-	Channel     *entity.WebChannel   `json:"channel"`
-	Breadcrumb  []*entity.WebChannel `json:"breadcrumb"`
-	RelatedList []*entity.WebChannel `json:"relatedList"`
-	HotList     interface{}          `json:"hotList"`
-	Prev        interface{}          `json:"prev"`
-	Next        interface{}          `json:"next"`
+	Content     interface{}              `json:"content"`
+	Author      *ContentAuthor           `json:"author"`
+	Channel     *webin.ChannelMetadata   `json:"channel"`
+	Breadcrumb  []*webin.ChannelMetadata `json:"breadcrumb"`
+	RelatedList []*webin.ChannelMetadata `json:"relatedList"`
+	HotList     interface{}              `json:"hotList"`
+	Prev        interface{}              `json:"prev"`
+	Next        interface{}              `json:"next"`
 }
 
 // SearchInp 搜索入参

@@ -45,6 +45,16 @@ export function View(params) {
   });
 }
 
+// 获取单页正文
+export function PageView(params: { id: number }) {
+  return http.request<{ content: string }>({ url: '/channel/pageView', method: 'GET', params });
+}
+
+// 保存单页正文
+export function PageEdit(params: { id: number; content: string }) {
+  return http.request({ url: '/channel/pageEdit', method: 'POST', params });
+}
+
 // 导出栏目管理
 export function Export(params) {
   jumpExport('/channel/export', params);

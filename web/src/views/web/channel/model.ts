@@ -1,4 +1,4 @@
-import { h, ref } from 'vue';
+import { computed, h, ref } from 'vue';
 import { NSwitch, NTag } from 'naive-ui';
 import { cloneDeep } from 'lodash-es';
 import { FormSchema } from '@/components/Form';
@@ -10,11 +10,7 @@ const dict = useDictStore();
 const { hasPermission } = usePermission();
 const $message = window['$message'];
 
-export const channelTypeOptions = [
-  { label: '封面频道', value: 'cover' },
-  { label: '列表频道', value: 'list' },
-  { label: '跳转链接', value: 'link' },
-];
+export const channelTypeOptions = computed(() => dict.getOptionUnRef('WebChannelTypeOptions'));
 
 export const targetOptions = [
   { label: '当前标签页', value: '_self' },
@@ -48,6 +44,7 @@ export class State {
   public seotitle = '';
   public keywords = '';
   public description = '';
+  public content?: string;
   public allowVisitGroups = 'all';
   public weigh = 0;
   public status = 1;
@@ -68,18 +65,6 @@ export function newState(state: State | Record<string, any> | null): State {
   }
   return new State();
 }
-
-export const rules = {
-  name: { required: true, trigger: ['blur', 'input'], type: 'string', message: '请输入频道名称' },
-  type: { required: true, trigger: ['blur', 'change'], type: 'string', message: '请选择类型' },
-  model: { required: true, trigger: ['blur', 'change'], type: 'string', message: '请选择模型' },
-  template: {
-    required: true,
-    trigger: ['blur', 'input'],
-    type: 'string',
-    message: '请输入模板地址',
-  },
-};
 
 export const schemas = ref<FormSchema[]>([
   {
@@ -118,7 +103,9 @@ export const columns = [
     align: 'center',
     width: 110,
     render(row: State) {
-      const label = modelOptions.find((option) => option.value === row.model)?.label ?? row.model;
+      const label =
+        modelOptions.find((option) => option.value === row.model)?.label ??
+        (row.model || '暂无模型');
       return h(NTag, { size: 'small', type: 'info' }, { default: () => label });
     },
   },
@@ -128,10 +115,11 @@ export const columns = [
     align: 'center',
     width: 110,
     render(row: State) {
-      const label =
-        channelTypeOptions.find((option) => option.value === row.type)?.label ?? row.type;
-      const type = row.type === 'cover' ? 'success' : row.type === 'link' ? 'warning' : 'info';
-      return h(NTag, { size: 'small', type }, { default: () => label });
+      return h(
+        NTag,
+        { size: 'small', type: dict.getType('WebChannelTypeOptions', row.type) },
+        { default: () => dict.getLabel('WebChannelTypeOptions', row.type) }
+      );
     },
   },
   {
@@ -161,7 +149,7 @@ export const columns = [
 ];
 
 export function loadOptions() {
-  dict.loadOptions(['sys_normal_disable']);
+  dict.loadOptions(['WebChannelTypeOptions', 'sys_normal_disable']);
 }
 
 export const treeOption = ref([]);

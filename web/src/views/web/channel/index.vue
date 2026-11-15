@@ -72,7 +72,12 @@
             </template>
             导出
           </n-button>
-          <n-button type="primary" icon-placement="left" @click="handleAllExpanded" class="min-left-space">
+          <n-button
+            type="primary"
+            icon-placement="left"
+            @click="handleAllExpanded"
+            class="min-left-space"
+          >
             全部{{ expandedKeys.length ? '收起' : '展开' }}
             <template #icon>
               <div class="flex items-center">
@@ -85,7 +90,7 @@
         </template>
       </BasicTable>
     </n-card>
-    <Edit ref="editRef" @reloadTable="reloadTable" />
+    <Edit ref="editRef" @reload-table="reloadTable" />
     <View ref="viewRef" />
   </div>
 </template>
@@ -240,7 +245,7 @@
 
   // 批量删除
   function handleBatchDelete() {
-    if (checkedIds.value.length < 1){
+    if (checkedIds.value.length < 1) {
       message.error('请至少选择一项要删除的数据');
       return;
     }
@@ -292,7 +297,6 @@
 
   onMounted(() => {
     loadOptions();
-    
   });
 </script>
 

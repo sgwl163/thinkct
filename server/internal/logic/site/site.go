@@ -2,14 +2,18 @@ package site
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
 	"hotgo/internal/consts"
 	"hotgo/internal/dao"
+	"hotgo/internal/library/contexts"
 	"hotgo/internal/model/entity"
 	"hotgo/internal/model/input/sitein"
+	"hotgo/internal/model/input/webin"
 	"hotgo/internal/service"
 
 	"github.com/gogf/gf/v2/database/gdb"
@@ -77,21 +81,21 @@ func normalizeImageFields(image *string, images *string) {
 }
 
 // formatChannelUrl 格式化栏目URL
-func formatChannelUrl(ch *entity.WebChannel) {
+func formatChannelUrl(ch *webin.ChannelMetadata) {
 	if ch != nil && ch.Url == "" && ch.Diyname != "" {
 		ch.Url = "/" + ch.Diyname
 	}
 }
 
 // formatArticleUrl 格式化文章URL
-func formatArticleUrl(article *entity.WebArticle, ch *entity.WebChannel) {
+func formatArticleUrl(article *entity.WebArticle, ch *webin.ChannelMetadata) {
 	if article != nil && article.Url == "" && ch != nil && ch.Diyname != "" {
 		article.Url = "/" + ch.Diyname + "/" + gconv.String(article.Id)
 	}
 }
 
 // formatProductUrl 格式化产品URL
-func formatProductUrl(product *entity.ShopProduct, ch *entity.WebChannel) {
+func formatProductUrl(product *entity.ShopProduct, ch *webin.ChannelMetadata) {
 	if product != nil && product.Url == "" && ch != nil && ch.Diyname != "" {
 		product.Url = "/" + ch.Diyname + "/" + gconv.String(product.Id)
 	}
@@ -100,8 +104,8 @@ func formatProductUrl(product *entity.ShopProduct, ch *entity.WebChannel) {
 // getChannelChildrenIds 递归获取频道的子频道ID
 func getChannelChildrenIds(ctx context.Context, id uint) []uint {
 	var ids []uint
-	var children []*entity.WebChannel
-	_ = dao.WebChannel.Ctx(ctx).Where("pid", id).Where("status", 1).Scan(&children)
+	var children []*webin.ChannelMetadata
+	_ = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("pid", id).Where("status", 1).Scan(&children)
 	for _, child := range children {
 		ids = append(ids, child.Id)
 		ids = append(ids, getChannelChildrenIds(ctx, child.Id)...)
@@ -128,7 +132,7 @@ func resolveChannelIds(ctx context.Context, value string, defaults []int) []int 
 		}
 
 		var channelId int
-		_ = dao.WebChannel.Ctx(ctx).Where("diyname", idStr).Where("status", 1).Fields("id").Scan(&channelId)
+		_ = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("diyname", idStr).Where("status", 1).Fields("id").Scan(&channelId)
 		if channelId > 0 {
 			ids = append(ids, channelId)
 		}
@@ -137,15 +141,15 @@ func resolveChannelIds(ctx context.Context, value string, defaults []int) []int 
 }
 
 // getChannelIdsAndMap returns a channel and all enabled descendants for content queries.
-func getChannelIdsAndMap(ctx context.Context, channel *entity.WebChannel) ([]uint, map[uint]*entity.WebChannel) {
+func getChannelIdsAndMap(ctx context.Context, channel *webin.ChannelMetadata) ([]uint, map[uint]*webin.ChannelMetadata) {
 	channelIds := append(getChannelChildrenIds(ctx, channel.Id), channel.Id)
-	channelMap := map[uint]*entity.WebChannel{channel.Id: channel}
+	channelMap := map[uint]*webin.ChannelMetadata{channel.Id: channel}
 	if len(channelIds) == 1 {
 		return channelIds, channelMap
 	}
 
-	var subChannels []*entity.WebChannel
-	_ = dao.WebChannel.Ctx(ctx).WhereIn("id", channelIds).Where("status", 1).Scan(&subChannels)
+	var subChannels []*webin.ChannelMetadata
+	_ = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).WhereIn("id", channelIds).Where("status", 1).Scan(&subChannels)
 	for _, subChannel := range subChannels {
 		formatChannelUrl(subChannel)
 		channelMap[subChannel.Id] = subChannel
@@ -171,14 +175,14 @@ func filterContentByChannelIds(m *gdb.Model, channelIdColumn, channelIdsColumn s
 	return m.Where("("+strings.Join(conditions, " OR ")+")", args...)
 }
 
-func getContentChannelMap(ctx context.Context, contentChannelIds []uint) map[uint]*entity.WebChannel {
-	channelMap := make(map[uint]*entity.WebChannel, len(contentChannelIds))
+func getContentChannelMap(ctx context.Context, contentChannelIds []uint) map[uint]*webin.ChannelMetadata {
+	channelMap := make(map[uint]*webin.ChannelMetadata, len(contentChannelIds))
 	if len(contentChannelIds) == 0 {
 		return channelMap
 	}
 
-	var channels []*entity.WebChannel
-	_ = dao.WebChannel.Ctx(ctx).WhereIn("id", contentChannelIds).Where("status", 1).Scan(&channels)
+	var channels []*webin.ChannelMetadata
+	_ = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).WhereIn("id", contentChannelIds).Where("status", 1).Scan(&channels)
 	for _, channel := range channels {
 		formatChannelUrl(channel)
 		channelMap[channel.Id] = channel
@@ -186,16 +190,16 @@ func getContentChannelMap(ctx context.Context, contentChannelIds []uint) map[uin
 	return channelMap
 }
 
-func getBreadcrumb(ctx context.Context, channel *entity.WebChannel) []*entity.WebChannel {
-	breadcrumb := make([]*entity.WebChannel, 0)
+func getBreadcrumb(ctx context.Context, channel *webin.ChannelMetadata) []*webin.ChannelMetadata {
+	breadcrumb := make([]*webin.ChannelMetadata, 0)
 	for current := channel; current != nil; {
-		breadcrumb = append([]*entity.WebChannel{current}, breadcrumb...)
+		breadcrumb = append([]*webin.ChannelMetadata{current}, breadcrumb...)
 		if current.Pid == 0 {
 			break
 		}
 
-		var parent *entity.WebChannel
-		_ = dao.WebChannel.Ctx(ctx).Where("id", current.Pid).Where("status", 1).Scan(&parent)
+		var parent *webin.ChannelMetadata
+		_ = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("id", current.Pid).Where("status", 1).Scan(&parent)
 		if parent != nil {
 			formatChannelUrl(parent)
 		}
@@ -204,11 +208,11 @@ func getBreadcrumb(ctx context.Context, channel *entity.WebChannel) []*entity.We
 	return breadcrumb
 }
 
-func getRelatedChannels(ctx context.Context, pid uint) []*entity.WebChannel {
-	var relatedList []*entity.WebChannel
-	_ = dao.WebChannel.Ctx(ctx).Where("pid", pid).Where("status", 1).Order("weigh desc, id asc").Scan(&relatedList)
+func getRelatedChannels(ctx context.Context, pid uint) []*webin.ChannelMetadata {
+	var relatedList []*webin.ChannelMetadata
+	_ = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("pid", pid).Where("status", 1).Order("weigh desc, id asc").Scan(&relatedList)
 	if relatedList == nil {
-		return make([]*entity.WebChannel, 0)
+		return make([]*webin.ChannelMetadata, 0)
 	}
 	for _, channel := range relatedList {
 		formatChannelUrl(channel)
@@ -216,7 +220,7 @@ func getRelatedChannels(ctx context.Context, pid uint) []*entity.WebChannel {
 	return relatedList
 }
 
-func formatArticle(article *entity.WebArticle, channelMap map[uint]*entity.WebChannel, fallbackChannel *entity.WebChannel) {
+func formatArticle(article *entity.WebArticle, channelMap map[uint]*webin.ChannelMetadata, fallbackChannel *webin.ChannelMetadata) {
 	if article == nil {
 		return
 	}
@@ -228,7 +232,7 @@ func formatArticle(article *entity.WebArticle, channelMap map[uint]*entity.WebCh
 	formatArticleUrl(article, channel)
 }
 
-func formatArticles(articles []*entity.WebArticle, channelMap map[uint]*entity.WebChannel, fallbackChannel *entity.WebChannel) {
+func formatArticles(articles []*entity.WebArticle, channelMap map[uint]*webin.ChannelMetadata, fallbackChannel *webin.ChannelMetadata) {
 	for _, article := range articles {
 		formatArticle(article, channelMap, fallbackChannel)
 	}
@@ -306,7 +310,7 @@ func (s *sApiSite) loadArticleAuthorStats(ctx context.Context, authorColumn stri
 	return stats, nil
 }
 
-func formatProduct(product *entity.ShopProduct, channelMap map[uint]*entity.WebChannel, fallbackChannel *entity.WebChannel) {
+func formatProduct(product *entity.ShopProduct, channelMap map[uint]*webin.ChannelMetadata, fallbackChannel *webin.ChannelMetadata) {
 	if product == nil {
 		return
 	}
@@ -318,7 +322,7 @@ func formatProduct(product *entity.ShopProduct, channelMap map[uint]*entity.WebC
 	formatProductUrl(product, channel)
 }
 
-func formatProducts(products []*entity.ShopProduct, channelMap map[uint]*entity.WebChannel, fallbackChannel *entity.WebChannel) {
+func formatProducts(products []*entity.ShopProduct, channelMap map[uint]*webin.ChannelMetadata, fallbackChannel *webin.ChannelMetadata) {
 	for _, product := range products {
 		formatProduct(product, channelMap, fallbackChannel)
 	}
@@ -441,15 +445,15 @@ func (s *sApiSite) Home(ctx context.Context, in sitein.HomeInp) (res *sitein.Hom
 	}
 
 	// 1. 获取产品分类 (获取特定ID的栏目作为产品分类显示)
-	var productsChannels []*entity.WebChannel
-	err = dao.WebChannel.Ctx(ctx).Where("status", 1).WhereIn("id", productsChannelIdsArr).Order("weigh desc, id asc").Scan(&productsChannels)
+	var productsChannels []*webin.ChannelMetadata
+	err = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("status", 1).WhereIn("id", productsChannelIdsArr).Order("weigh desc, id asc").Scan(&productsChannels)
 	if err == nil && len(productsChannels) > 0 {
 		res.ProductsChannels = make([]*sitein.ProductChannelModel, 0)
 		for _, ch := range productsChannels {
 			formatChannelUrl(ch)
 			model := &sitein.ProductChannelModel{
-				WebChannel: ch,
-				List:       make([]*entity.ShopProduct, 0),
+				ChannelMetadata: ch,
+				List:            make([]*entity.ShopProduct, 0),
 			}
 			channelIds, channelMap := getChannelIdsAndMap(ctx, ch)
 
@@ -467,15 +471,15 @@ func (s *sApiSite) Home(ctx context.Context, in sitein.HomeInp) (res *sitein.Hom
 	}
 
 	// 2. 获取经典案例 (查询特定栏目的文章)
-	var casesChannels []*entity.WebChannel
-	err = dao.WebChannel.Ctx(ctx).Where("status", 1).WhereIn("id", casesChannelIdsArr).Order("weigh desc, id asc").Scan(&casesChannels)
+	var casesChannels []*webin.ChannelMetadata
+	err = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("status", 1).WhereIn("id", casesChannelIdsArr).Order("weigh desc, id asc").Scan(&casesChannels)
 	if err == nil && len(casesChannels) > 0 {
 		res.CasesChannels = make([]*sitein.ArticleChannelModel, 0)
 		for _, ch := range casesChannels {
 			formatChannelUrl(ch)
 			model := &sitein.ArticleChannelModel{
-				WebChannel: ch,
-				List:       make([]*entity.WebArticle, 0),
+				ChannelMetadata: ch,
+				List:            make([]*entity.WebArticle, 0),
 			}
 			channelIds, channelMap := getChannelIdsAndMap(ctx, ch)
 
@@ -493,15 +497,15 @@ func (s *sApiSite) Home(ctx context.Context, in sitein.HomeInp) (res *sitein.Hom
 	}
 
 	// 3. 获取新闻中心 (查询特定栏目的文章)
-	var newsChannels []*entity.WebChannel
-	err = dao.WebChannel.Ctx(ctx).Where("status", 1).WhereIn("id", newsChannelIdsArr).Order("weigh desc, id asc").Scan(&newsChannels)
+	var newsChannels []*webin.ChannelMetadata
+	err = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("status", 1).WhereIn("id", newsChannelIdsArr).Order("weigh desc, id asc").Scan(&newsChannels)
 	if err == nil && len(newsChannels) > 0 {
 		res.NewsChannels = make([]*sitein.ArticleChannelModel, 0)
 		for _, ch := range newsChannels {
 			formatChannelUrl(ch)
 			model := &sitein.ArticleChannelModel{
-				WebChannel: ch,
-				List:       make([]*entity.WebArticle, 0),
+				ChannelMetadata: ch,
+				List:            make([]*entity.WebArticle, 0),
 			}
 			channelIds, channelMap := getChannelIdsAndMap(ctx, ch)
 
@@ -559,11 +563,11 @@ func (s *sApiSite) handlePrevNext(ctx context.Context, m *gdb.Model, channelId i
 
 // Channel 获取前台栏目列表与详情
 func (s *sApiSite) Channel(ctx context.Context, in sitein.ChannelInp) (res *sitein.ChannelModel, err error) {
-	res = new(sitein.ChannelModel)
+	res = &sitein.ChannelModel{Page: 0}
 
 	// 如果传入了特定栏目ID或自定义名称，则获取该栏目信息及其关联模型的数据列表
 	if in.Channel != "" {
-		mChannel := dao.WebChannel.Ctx(ctx).Where("status", 1)
+		mChannel := dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("status", 1)
 		// 如果全为数字，优先视为ID查询，否则视为自定义名称(diyname)查询
 		if gstr.IsNumeric(in.Channel) {
 			mChannel = mChannel.Where("id", in.Channel)
@@ -588,6 +592,25 @@ func (s *sApiSite) Channel(ctx context.Context, in sitein.ChannelInp) (res *site
 				in.Limit = 10
 			}
 			res.Page = in.Page
+
+			if res.Channel.Type == consts.WebChannelTypePage {
+				switch res.Channel.AllowVisitGroups {
+				case "", "all":
+				case "user":
+					if contexts.GetUserId(ctx) <= 0 {
+						return nil, gerror.New("请登录后访问该单页")
+					}
+				default:
+					return nil, gerror.New("无权访问该单页")
+				}
+				page := new(sitein.ChannelPageContent)
+				cols := dao.WebChannel.Columns()
+				if err = dao.WebChannel.Ctx(ctx).Fields(cols.Content).WherePri(res.Channel.Id).Scan(page); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return nil, gerror.Wrap(err, "读取单页内容失败")
+				}
+				res.PageContent = page
+				return res, nil
+			}
 
 			channelIds, channelMap := getChannelIdsAndMap(ctx, res.Channel)
 
@@ -657,13 +680,13 @@ func (s *sApiSite) Channel(ctx context.Context, in sitein.ChannelInp) (res *site
 		}
 	} else {
 		// 没有传入栏目时，默认获取所有栏目列表(存入List以便导航使用)
-		var list []*entity.WebChannel
-		err = dao.WebChannel.Ctx(ctx).Where("status", 1).Order("weigh desc, id asc").Scan(&list)
+		var list []*webin.ChannelMetadata
+		err = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("status", 1).Order("weigh desc, id asc").Scan(&list)
 		if err != nil {
 			return nil, err
 		}
 		if list == nil {
-			list = make([]*entity.WebChannel, 0)
+			list = make([]*webin.ChannelMetadata, 0)
 		}
 		for _, ch := range list {
 			formatChannelUrl(ch)
@@ -683,7 +706,7 @@ func (s *sApiSite) Content(ctx context.Context, in sitein.ContentInp) (res *site
 	}
 
 	// 先获取栏目信息
-	mChannel := dao.WebChannel.Ctx(ctx).Where("status", 1)
+	mChannel := dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("status", 1)
 	if gstr.IsNumeric(in.Channel) {
 		mChannel = mChannel.Where("id", in.Channel)
 	} else {

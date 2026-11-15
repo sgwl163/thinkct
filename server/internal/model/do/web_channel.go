@@ -16,7 +16,7 @@ type WebChannel struct {
 	Level            any // tree
 	Tree             any // 关系树
 	Model            any // 模型
-	Type             any // 类型:cover=封面频道,list=列表频道,link=跳转链接
+	Type             any // 类型:cover=封面频道,list=列表频道,page=单页频道,link=跳转链接
 	Name             any // 频道名称
 	Diyname          any // 自定义名称
 	Template         any // 模板地址
@@ -30,4 +30,5 @@ type WebChannel struct {
 	Status           any // 状态:0=禁用,1=启用
 	UpdateTime       any // 修改时间
 	CreateTime       any // 创建时间
+	Content          any // 单页富文本内容
 }

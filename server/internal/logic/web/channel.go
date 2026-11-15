@@ -40,7 +40,7 @@ func init() {
 
 // Model 栏目管理ORM模型
 func (s *sWebChannel) Model(ctx context.Context, option ...*handler.Option) *gdb.Model {
-	return handler.Model(dao.WebChannel.Ctx(ctx), option...)
+	return handler.Model(dao.WebChannel.Ctx(ctx), option...).FieldsEx(dao.WebChannel.Columns().Content)
 }
 
 // List 获取栏目管理列表
@@ -117,23 +117,41 @@ func (s *sWebChannel) Edit(ctx context.Context, in *webin.ChannelEditInp) (err e
 			return err
 		}
 		in.Pid = uint(pid)
+		writeContent := in.Type == consts.WebChannelTypePage && in.Content != nil
+		id := int64(in.Id)
 		// 修改
 		if in.Id > 0 {
+			if writeContent {
+				// 正文写入沿用频道编辑的数据权限，并锁定记录到事务结束。
+				row, err := s.Model(ctx).WherePri(in.Id).LockUpdate().One()
+				if err != nil {
+					return gerror.Wrap(err, "获取待编辑频道失败")
+				}
+				if row.IsEmpty() {
+					return gerror.New("频道不存在或无权编辑")
+				}
+			}
 			if _, err = s.Model(ctx).
 				Fields(webin.ChannelUpdateFields{}).
 				WherePri(in.Id).Data(in).Update(); err != nil {
-				err = gerror.Wrap(err, "修改栏目管理失败，请稍后重试！")
+				return gerror.Wrap(err, "修改栏目管理失败，请稍后重试！")
 			}
-			return
+		} else {
+			// 新增
+			id, err = s.Model(ctx, &handler.Option{FilterAuth: false}).
+				Fields(webin.ChannelInsertFields{}).
+				Data(in).OmitEmptyData().InsertAndGetId()
+			if err != nil {
+				return gerror.Wrap(err, "新增栏目管理失败，请稍后重试！")
+			}
 		}
-
-		// 新增
-		if _, err = s.Model(ctx, &handler.Option{FilterAuth: false}).
-			Fields(webin.ChannelInsertFields{}).
-			Data(in).OmitEmptyData().Insert(); err != nil {
-			err = gerror.Wrap(err, "新增栏目管理失败，请稍后重试！")
+		if writeContent {
+			if _, err = dao.WebChannel.Ctx(ctx).WherePri(id).
+				Data(g.Map{dao.WebChannel.Columns().Content: *in.Content}).Update(); err != nil {
+				return gerror.Wrap(err, "保存单页内容失败")
+			}
 		}
-		return
+		return nil
 	})
 }
 
@@ -148,11 +166,20 @@ func (s *sWebChannel) Delete(ctx context.Context, in *webin.ChannelDeleteInp) (e
 		return gerror.New("请先删除该栏目管理下的所有下级！")
 	}
 
-	if _, err = s.Model(ctx).WherePri(in.Id).Unscoped().Delete(); err != nil {
-		err = gerror.Wrap(err, "删除栏目管理失败，请稍后重试！")
-		return
-	}
-	return
+	return g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		rows, err := s.Model(ctx).WherePri(in.Id).LockUpdate().Fields(dao.WebChannel.Columns().Id).Array()
+		if err != nil {
+			return gerror.Wrap(err, "获取待删除频道失败")
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		ids := gconv.Uints(rows)
+		if _, err := s.Model(ctx).WherePri(ids).Unscoped().Delete(); err != nil {
+			return gerror.Wrap(err, "删除栏目管理失败，请稍后重试！")
+		}
+		return nil
+	})
 }
 
 // View 获取栏目管理指定信息
@@ -160,6 +187,13 @@ func (s *sWebChannel) View(ctx context.Context, in *webin.ChannelViewInp) (res *
 	if err = s.Model(ctx).WherePri(in.Id).Scan(&res); err != nil {
 		err = gerror.Wrap(err, "获取栏目管理信息，请稍后重试！")
 		return
+	}
+	if res != nil && res.Type == consts.WebChannelTypePage {
+		page, pageErr := s.PageView(ctx, &webin.ChannelPageViewInp{Id: in.Id})
+		if pageErr != nil {
+			return nil, pageErr
+		}
+		res.Content = &page.Content
 	}
 	return
 }
@@ -179,7 +213,7 @@ func (s *sWebChannel) Status(ctx context.Context, in *webin.ChannelStatusInp) (e
 func (s *sWebChannel) TreeOption(ctx context.Context, modelName string) (nodes []tree.Node, err error) {
 	var models []*webin.ChannelTreeOption
 	mod := s.Model(ctx).Fields(webin.ChannelTreeOption{})
-	
+
 	if modelName != "" {
 		mod = mod.Where(dao.WebChannel.Columns().Model, modelName)
 	}
