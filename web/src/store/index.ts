@@ -19,7 +19,8 @@ const settingsCache: Record<string, { key: string; fields: Record<string, Settin
     key: PROJ_CFG_KEY,
     fields: {
       navMode: (value) =>
-        typeof value === 'string' && ['vertical', 'horizontal', 'horizontal-mix'].includes(value),
+        typeof value === 'string' &&
+        ['vertical', 'horizontal', 'horizontal-mix', 'double-column'].includes(value),
       navTheme: (value) =>
         typeof value === 'string' && ['dark', 'light', 'header-dark'].includes(value),
       'headerSetting.bgColor': isHexColor,

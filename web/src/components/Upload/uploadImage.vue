@@ -8,10 +8,16 @@
     :height="100"
     :maxNumber="maxNumber"
     :helpText="helpText"
+    :multiple="multiple && maxNumber > 1"
     @uploadChange="uploadChange"
+    @uploading-change="emit('uploading-change', $event)"
     v-model:value="image"
     v-model:values="images"
-  />
+  >
+    <template v-if="$slots['item-footer']" #item-footer="item">
+      <slot name="item-footer" v-bind="item"></slot>
+    </template>
+  </BasicUpload>
 </template>
 
 <script lang="ts" setup>
@@ -24,9 +30,13 @@
     value: string | string[] | null;
     maxNumber: number;
     helpText?: string;
+    multiple?: boolean;
   }
 
-  const emit = defineEmits(['update:value']);
+  const emit = defineEmits<{
+    'update:value': [value: string | string[]];
+    'uploading-change': [uploading: boolean];
+  }>();
   const props = withDefaults(defineProps<Props>(), { value: '', maxNumber: 1, helpText: '' });
   const image = ref<string>('');
   const images = ref<string[]>([]);

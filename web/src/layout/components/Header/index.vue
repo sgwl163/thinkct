@@ -1,35 +1,41 @@
 <template>
-  <div class="layout-header">
+  <div class="layout-header" :class="{ 'layout-header-mobile': getIsMobile }">
     <!--顶部菜单-->
     <div
-      class="layout-header-left"
-      v-if="navMode === 'horizontal' || (navMode === 'horizontal-mix' && mixMenu)"
+      class="layout-header-left layout-header-menu"
+      v-if="!getIsMobile && (navMode === 'horizontal' || (navMode === 'horizontal-mix' && mixMenu))"
     >
       <div class="logo" v-if="navMode === 'horizontal'">
         <img src="~@/assets/images/logo.png" alt="" />
         <h2 v-show="!collapsed" class="title">{{ projectName }}</h2>
       </div>
-      <AsideMenu
-        @update:collapsed="updateMenu"
-        v-model:location="getMenuLocation"
-        :inverted="getInverted"
-        mode="horizontal"
-      />
+      <nav class="layout-header-menu-scroll" aria-label="顶部菜单" tabindex="0">
+        <AsideMenu
+          @update:collapsed="updateMenu"
+          :location="getMenuLocation"
+          :inverted="getInverted"
+          class="layout-header-menu-items"
+          mode="horizontal"
+        />
+      </nav>
     </div>
     <!--左侧菜单-->
     <div class="layout-header-left" v-else>
       <!-- 菜单收起 -->
-      <div
+      <n-button
+        text
         class="ml-1 layout-header-trigger layout-header-trigger-min"
-        @click="() => $emit('update:collapsed', !collapsed)"
+        aria-label="切换导航菜单"
+        :aria-expanded="getIsMobile ? collapsed : undefined"
+        @click="handleMenuToggle"
       >
-        <n-icon size="18" v-if="collapsed">
+        <n-icon size="18" v-if="getToggleIcon">
           <MenuUnfoldOutlined />
         </n-icon>
         <n-icon size="18" v-else>
           <MenuFoldOutlined />
         </n-icon>
-      </div>
+      </n-button>
       <!-- 刷新 -->
       <div
         class="mr-1 layout-header-trigger layout-header-trigger-min"
@@ -244,7 +250,12 @@
       inverted: {
         type: Boolean,
       },
+      secondMenuCollapsed: {
+        type: Boolean,
+        default: false,
+      },
     },
+    emits: ['update:collapsed', 'update:secondMenuCollapsed'],
     setup(props, { emit }) {
       const i18nStore = useI18nStore();
       const userStore = useUserStore();
@@ -281,8 +292,26 @@
       });
 
       const mixMenu = computed(() => {
+        if (unref(getNavMode) === 'double-column') return false;
         return unref(getMenuSetting).mixMenu;
       });
+
+      const isDoubleColumn = computed(() => unref(getNavMode) === 'double-column');
+
+      const getToggleIcon = computed(() => {
+        if (isDoubleColumn.value && !unref(getIsMobile)) {
+          return props.secondMenuCollapsed;
+        }
+        return props.collapsed;
+      });
+
+      const handleMenuToggle = () => {
+        if (isDoubleColumn.value && !unref(getIsMobile)) {
+          emit('update:secondMenuCollapsed', !props.secondMenuCollapsed);
+        } else {
+          emit('update:collapsed', !props.collapsed);
+        }
+      };
 
       const getChangeStyle = computed(() => {
         const { collapsed } = props;
@@ -570,6 +599,9 @@
         getInverted,
         getMenuLocation,
         mixMenu,
+        getToggleIcon,
+        handleMenuToggle,
+        isDoubleColumn,
         NotificationsIcon,
         SystemMessage,
         notificationStore,
@@ -637,8 +669,30 @@
       }
     }
 
+    &-menu {
+      flex: 1;
+      min-width: 0;
+
+      .logo {
+        flex-shrink: 0;
+      }
+    }
+
+    &-menu-scroll {
+      flex: 1;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: thin;
+
+      .layout-header-menu-items {
+        width: max-content;
+        max-width: none;
+      }
+    }
+
     &-right {
       display: flex;
+      flex-shrink: 0;
       align-items: center;
       margin-right: 20px;
 
@@ -681,6 +735,30 @@
     &-trigger-min {
       width: auto;
       padding: 0 12px;
+    }
+  }
+
+  .layout-header-mobile {
+    .layout-header-left {
+      min-width: 0;
+    }
+
+    .layout-header-right {
+      margin-right: 8px;
+
+      .layout-header-trigger-min {
+        padding: 0 8px;
+      }
+
+      :deep(.header-search-shortcut) {
+        display: none;
+      }
+    }
+  }
+
+  @media (max-width: 480px) {
+    .layout-header-mobile .layout-header-left .n-breadcrumb {
+      display: none;
     }
   }
 

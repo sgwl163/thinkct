@@ -19,6 +19,12 @@ var WebChannelTypeOptions = []*model.Option{
 	dict.GenWarningOption(WebChannelTypeLink, "跳转链接"),
 }
 
+const (
+	WebChannelDefaultPageSize = 12
+	WebChannelMaxPageSize     = 100
+	WebChannelOrderCreate     = "create_time"
+)
+
 func init() {
 	dict.RegisterEnums("WebChannelTypeOptions", "频道类型选项", WebChannelTypeOptions)
 }

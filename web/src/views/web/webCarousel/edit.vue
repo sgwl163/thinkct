@@ -89,6 +89,11 @@
                 </n-form-item>
               </n-gi>
               <n-gi span="1">
+                <n-form-item label="是否显示标题内容" path="showTitle">
+                  <n-switch v-model:value="formValue.showTitle" :checked-value="1" :unchecked-value="0" />
+                </n-form-item>
+              </n-gi>
+              <n-gi span="1">
                 <n-form-item label="排序" path="sort">
                   <n-input-number
                     class="w-[200px] max-w-full"

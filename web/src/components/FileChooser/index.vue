@@ -1,12 +1,12 @@
 <template>
-  <n-space vertical>
-    <n-button @click="showModal = true" size="small">
+  <n-space vertical v-if="!$slots.trigger">
+    <n-button @click="open" size="small">
       <template #icon
         ><n-icon><PlusOutlined /></n-icon> </template
       >选择{{ buttonText }}
     </n-button>
     <div class="w-full">
-      <div class="upload">
+      <div class="upload" :class="{ 'upload-dark': getDarkTheme }">
         <div class="upload-card" v-if="fileList.length > 0">
           <div
             class="upload-card-item"
@@ -42,10 +42,11 @@
           </div> </div></div
     ></div>
   </n-space>
+  <slot name="trigger" :open="open"></slot>
 
   <n-modal
     v-model:show="showModal"
-    :on-after-leave="handleCancel"
+    :on-after-leave="handleAfterLeave"
     :style="{
       width: dialogWidth,
     }"
@@ -53,7 +54,7 @@
     <n-card title="文件选择">
       <template #header-extra>
         <n-space>
-          <n-button @click="handleUpload" ghost>
+          <n-button v-if="allowUpload" @click="handleUpload" ghost>
             <template #icon>
               <n-icon :component="UploadOutlined" />
             </template>
@@ -67,6 +68,7 @@
           :file-type="fileType"
           :maxNumber="maxNumber"
           :fileList="fileList"
+          :selection-only="selectionOnly"
           @saveChange="saveChange"
         />
       </n-card>
@@ -109,6 +111,7 @@
   } from '@vicons/antd';
   import { Attachment, FileType, getFileType } from '@/components/FileChooser/src/model';
   import { isArrayString, isString } from '@/utils/is';
+  import { useDesignSetting } from '@/hooks/setting/useDesignSetting';
 
   export interface Props {
     value: string | string[] | null;
@@ -117,6 +120,8 @@
     width?: number;
     height?: number;
     accept?: string;
+    selectionOnly?: boolean;
+    allowUpload?: boolean;
   }
 
   const props = withDefaults(defineProps<Props>(), {
@@ -126,10 +131,12 @@
     width: 100,
     height: 100,
     accept: undefined,
+    allowUpload: true,
   });
 
-  const emit = defineEmits(['update:value']);
+  const emit = defineEmits(['update:value', 'after-leave']);
   const fileUploadRef = ref();
+  const { getDarkTheme } = useDesignSetting();
   const dialog = useDialog();
   const showModal = ref(false);
   const chooserRef = ref();
@@ -186,6 +193,13 @@
     });
   }
 
+  function open() {
+    loadImage();
+    showModal.value = true;
+  }
+
+  defineExpose({ open });
+
   function handleSelectFile() {
     showModal.value = false;
     if (props.maxNumber === 1) {
@@ -200,13 +214,18 @@
     loadImage();
   }
 
+  function handleAfterLeave() {
+    handleCancel();
+    emit('after-leave');
+  }
+
   function handleUpload() {
     fileUploadRef.value.openModal();
   }
 
   function handleFinishCall(result: Attachment, success: boolean) {
     if (success) {
-      chooserRef.value.reloadTable();
+      chooserRef.value?.reloadTable();
     }
   }
 
@@ -364,6 +383,20 @@
         .upload-title {
           color: #666;
         }
+      }
+    }
+
+    // 暗色取 Naive UI 暗色主题的边框、底色和次要文字色。
+    &-dark &-card-item {
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+
+    &-dark &-card-item-select-picture {
+      background: rgba(255, 255, 255, 0.06);
+      color: rgba(255, 255, 255, 0.52);
+
+      .upload-title {
+        color: rgba(255, 255, 255, 0.52);
       }
     }
   }

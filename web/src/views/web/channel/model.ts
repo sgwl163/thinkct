@@ -45,6 +45,7 @@ export class State {
   public keywords = '';
   public description = '';
   public content?: string;
+  public listPageSize: number | null = 12;
   public allowVisitGroups = 'all';
   public weigh = 0;
   public status = 1;

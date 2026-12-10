@@ -51,7 +51,7 @@
                   />
                 </n-form-item>
               </n-gi>
-              <n-gi span="1">
+              <n-gi :span="needsModel ? '1' : '1 640:2'">
                 <n-form-item label="类型" path="type">
                   <n-select
                     v-model:value="formValue.type"
@@ -77,6 +77,43 @@
                   />
                 </n-form-item>
               </n-gi>
+              <n-gi span="1" v-if="formValue.type === 'link'">
+                <n-form-item label="跳转链接" path="url">
+                  <n-input
+                    placeholder="请输入跳转链接（类型为跳转链接时填写）"
+                    v-model:value="formValue.url"
+                  />
+                </n-form-item>
+              </n-gi>
+              <n-gi span="1">
+                <n-form-item label="路由预览">
+                  <n-text depth="3">{{
+                    routePreview || '填写路由别名后显示（跳转类型使用目标链接）'
+                  }}</n-text>
+                </n-form-item>
+              </n-gi>
+              <n-gi span="1 640:2" v-if="formValue.type === 'list'">
+                <n-divider title-placement="left">栏目列表设置</n-divider>
+                <n-grid cols="1 640:2" responsive="self" :x-gap="12">
+                  <n-gi>
+                    <n-form-item label="每页显示条数" path="listPageSize">
+                      <n-input-number
+                        v-model:value="formValue.listPageSize"
+                        :min="1"
+                        :max="100"
+                        :precision="0"
+                        placeholder="默认 12 条"
+                        class="channel-full-width"
+                      />
+                    </n-form-item>
+                  </n-gi>
+                  <n-gi>
+                    <n-form-item label="内容默认排序">
+                      <n-text>按创建时间倒序</n-text>
+                    </n-form-item>
+                  </n-gi>
+                </n-grid>
+              </n-gi>
               <n-gi span="1 640:2" v-if="formValue.type === 'page'">
                 <n-alert type="info" class="channel-hint">
                   填写 page 目录下的模板名称（不含 .tsx），例如
@@ -89,44 +126,6 @@
                   <div class="channel-editor" :inert="formBtnLoading">
                     <Editor :key="editorKey" v-model:value="formValue.content" />
                   </div>
-                </n-form-item>
-              </n-gi>
-              <n-gi span="1 640:2">
-                <n-form-item label="路由预览">
-                  <n-text depth="3">{{
-                    routePreview || '填写路由别名后显示（跳转类型使用目标链接）'
-                  }}</n-text>
-                </n-form-item>
-              </n-gi>
-              <n-gi span="1 640:2">
-                <n-form-item label="SEO标题" path="seotitle">
-                  <n-input placeholder="请输入SEO标题" v-model:value="formValue.seotitle" />
-                </n-form-item>
-              </n-gi>
-              <n-gi span="1 640:2">
-                <n-form-item label="关键词" path="keywords">
-                  <n-input
-                    placeholder="请输入关键词，多个用逗号分隔"
-                    v-model:value="formValue.keywords"
-                  />
-                </n-form-item>
-              </n-gi>
-              <n-gi span="1 640:2">
-                <n-form-item label="描述" path="description">
-                  <n-input
-                    type="textarea"
-                    placeholder="请输入描述"
-                    v-model:value="formValue.description"
-                    :rows="3"
-                  />
-                </n-form-item>
-              </n-gi>
-              <n-gi span="1" v-if="formValue.type === 'link'">
-                <n-form-item label="跳转链接" path="url">
-                  <n-input
-                    placeholder="请输入跳转链接（类型为跳转链接时填写）"
-                    v-model:value="formValue.url"
-                  />
                 </n-form-item>
               </n-gi>
               <n-gi span="1">
@@ -162,6 +161,29 @@
                     v-model:value="formValue.status"
                     :options="dict.getOptionUnRef('sys_normal_disable')"
                     placeholder="请选择状态"
+                  />
+                </n-form-item>
+              </n-gi>
+              <n-gi span="1 640:2">
+                <n-form-item label="SEO标题" path="seotitle">
+                  <n-input placeholder="请输入SEO标题" v-model:value="formValue.seotitle" />
+                </n-form-item>
+              </n-gi>
+              <n-gi span="1 640:2">
+                <n-form-item label="关键词" path="keywords">
+                  <n-input
+                    placeholder="请输入关键词，多个用逗号分隔"
+                    v-model:value="formValue.keywords"
+                  />
+                </n-form-item>
+              </n-gi>
+              <n-gi span="1 640:2">
+                <n-form-item label="描述" path="description">
+                  <n-input
+                    type="textarea"
+                    placeholder="请输入描述"
+                    v-model:value="formValue.description"
+                    :rows="3"
                   />
                 </n-form-item>
               </n-gi>
@@ -276,7 +298,12 @@
       if (!errors) {
         formBtnLoading.value = true;
         const payload = cloneDeep(formValue.value);
-        if (payload.type !== 'page') delete payload.content;
+        if (
+          payload.type !== 'page' ||
+          (payload.id > 0 && payload.content === initialValue.value.content)
+        ) {
+          delete payload.content;
+        }
         Edit(payload)
           .then((_res) => {
             message.success('操作成功');
@@ -384,11 +411,7 @@
   .channel-editor {
     width: 100%;
     min-width: 0;
-    border: 1px solid var(--n-border-color);
-    border-radius: 4px;
-    :deep(.ql-editor) {
-      min-height: 320px;
-    }
+    --rich-editor-min-height: 320px;
   }
   .channel-hint {
     margin-bottom: 20px;

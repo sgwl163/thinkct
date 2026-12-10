@@ -28,6 +28,7 @@ type WebCarouselUpdateFields struct {
 	Image       string `json:"image"       dc:"图片"`
 	Alt         string `json:"alt"         dc:"图片替代文本"`
 	AspectRatio string `json:"aspectRatio" dc:"图片宽高比"`
+	ShowTitle   int    `json:"showTitle"   dc:"是否显示标题内容"`
 	Sort        int    `json:"sort"        dc:"排序"`
 	Status      int    `json:"status"      dc:"状态"`
 }
@@ -42,6 +43,7 @@ type WebCarouselInsertFields struct {
 	Image       string `json:"image"       dc:"图片"`
 	Alt         string `json:"alt"         dc:"图片替代文本"`
 	AspectRatio string `json:"aspectRatio" dc:"图片宽高比"`
+	ShowTitle   int    `json:"showTitle"   dc:"是否显示标题内容"`
 	Sort        int    `json:"sort"        dc:"排序"`
 	Status      int    `json:"status"      dc:"状态"`
 }
@@ -49,6 +51,7 @@ type WebCarouselInsertFields struct {
 // WebCarouselEditInp 修改/新增站点轮播
 type WebCarouselEditInp struct {
 	entity.WebCarousel
+	ShowTitle int `json:"showTitle" orm:"show_title" d:"1" v:"in:0,1#标题显示开关值不正确" dc:"是否显示标题内容"`
 }
 
 func (in *WebCarouselEditInp) Filter(ctx context.Context) (err error) {
@@ -98,6 +101,7 @@ func (in *WebCarouselViewInp) Filter(ctx context.Context) (err error) {
 
 type WebCarouselViewModel struct {
 	entity.WebCarousel
+	ShowTitle int `json:"showTitle" orm:"show_title" dc:"是否显示标题内容"`
 }
 
 // WebCarouselListInp 获取站点轮播列表
@@ -120,6 +124,7 @@ type WebCarouselListModel struct {
 	Color       string      `json:"color"       dc:"配色主题"`
 	Alt         string      `json:"alt"         dc:"图片替代文本"`
 	AspectRatio string      `json:"aspectRatio" dc:"图片宽高比"`
+	ShowTitle   int         `json:"showTitle"   dc:"是否显示标题内容"`
 	Sort        int         `json:"sort"        dc:"排序"`
 	Status      int         `json:"status"      dc:"状态"`
 	CreatedAt   *gtime.Time `json:"createdAt"   dc:"创建时间"`
@@ -134,6 +139,7 @@ type WebCarouselExportModel struct {
 	Color       string      `json:"color"       dc:"配色主题"`
 	Alt         string      `json:"alt"         dc:"图片替代文本"`
 	AspectRatio string      `json:"aspectRatio" dc:"图片宽高比"`
+	ShowTitle   int         `json:"showTitle"   dc:"是否显示标题内容"`
 	Sort        int         `json:"sort"        dc:"排序"`
 	Status      int         `json:"status"      dc:"状态"`
 	CreatedAt   *gtime.Time `json:"createdAt"   dc:"创建时间"`

@@ -37,6 +37,15 @@ const reservedAliases = new Set([
 export function createChannelRules(value: ChannelForm) {
   const needsModel = value.type === 'cover' || value.type === 'list';
   return {
+    listPageSize: {
+      trigger: ['blur', 'change'],
+      validator(_rule: FormItemRule, size: number | null) {
+        if (value.type !== 'list' || size == null) return true;
+        return Number.isInteger(size) && size >= 1 && size <= 100
+          ? true
+          : new Error('请输入 1–100 之间的整数');
+      },
+    },
     name: { required: true, trigger: ['blur', 'input'], message: '请输入频道名称' },
     type: { required: true, trigger: ['blur', 'change'], message: '请选择类型' },
     model: { required: needsModel, trigger: ['blur', 'change'], message: '请选择模型' },

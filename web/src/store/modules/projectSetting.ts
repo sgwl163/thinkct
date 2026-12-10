@@ -31,13 +31,19 @@ export const useProjectSettingStore = defineStore({
     getIsMobile(): boolean {
       return this.isMobile;
     },
-    getHeaderSetting(): object {
+    getHeaderSetting(): IheaderSetting {
+      if (this.navMode === 'double-column') {
+        return { ...this.headerSetting, fixed: false };
+      }
       return this.headerSetting;
     },
     getShowFooter(): boolean {
       return this.showFooter;
     },
-    getMenuSetting(): object {
+    getMenuSetting(): ImenuSetting {
+      if (this.navMode === 'double-column') {
+        return { ...this.menuSetting, mixMenu: false };
+      }
       return this.menuSetting;
     },
     getMultiTabsSetting(): object {
@@ -62,6 +68,20 @@ export const useProjectSettingStore = defineStore({
     },
     setIsMobile(value: boolean): void {
       this.isMobile = value;
+    },
+    setNavMode(mode: string): void {
+      this.navMode = mode;
+      this.menuSetting.mixMenu = mode === 'horizontal-mix';
+      if (mode === 'double-column') {
+        this.headerSetting.fixed = false;
+      }
+    },
+    setAllSettings(ps: ProjectSettingState): void {
+      this.$patch(cloneDeep(ps));
+      if (this.navMode === 'double-column') {
+        this.menuSetting.mixMenu = false;
+        this.headerSetting.fixed = false;
+      }
     },
   },
 });

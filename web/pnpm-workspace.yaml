@@ -2,6 +2,7 @@ allowBuilds:
   # 构建工具需要校验原生二进制，vue-demi 需要匹配当前 Vue 版本。
   '@swc/core': true
   core-js: false
+  es5-ext: false
   esbuild: true
   vue-demi: true
 overrides:

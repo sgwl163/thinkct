@@ -1,6 +1,22 @@
 import { cloneDeep } from 'lodash-es';
 import { FormSchema } from '@/components/Form';
 import { defRangeShortcuts } from '@/utils/dateUtil';
+import { renderImageGroup } from '@/utils';
+
+export function parseTopicImages(value: string | null | undefined): string[] {
+  const raw = value ?? '';
+  let urls = raw.split(',');
+  if (raw.includes('<')) {
+    const template = document.createElement('template');
+    template.innerHTML = raw;
+    const sources = Array.from(
+      template.content.querySelectorAll('img[src]'),
+      (image) => image.getAttribute('src') ?? ''
+    );
+    urls = sources.length ? sources : (template.content.textContent ?? '').split(',');
+  }
+  return urls.map((url) => url.trim()).filter(Boolean);
+}
 
 export class State {
   public id = 0; // 主题ID
@@ -83,7 +99,7 @@ export const rules = {
     required: true,
     trigger: ['blur', 'input'],
     type: 'string',
-    message: '请输入主题图片，英文逗号分隔',
+    message: '请选择主题图片',
   },
   status: {
     required: true,
@@ -166,10 +182,19 @@ export const schemas = ref<FormSchema[]>([
 // 表格列
 export const columns = [
   {
-    title: '主题ID',
-    key: 'id',
+    title: '主题标题',
+    key: 'title',
     align: 'left',
     width: -1,
+  },
+  {
+    title: '主题图片',
+    key: 'images',
+    align: 'left',
+    width: 160,
+    render(row: State) {
+      return renderImageGroup(parseTopicImages(row.images));
+    },
   },
   {
     title: '板块ID',
@@ -184,13 +209,7 @@ export const columns = [
     width: -1,
   },
   {
-    title: '主题标题',
-    key: 'title',
-    align: 'left',
-    width: -1,
-  },
-  {
-    title: '状态:normal,pending,rejected,hidden,closed',
+    title: '状态',
     key: 'status',
     align: 'left',
     width: -1,
@@ -208,49 +227,19 @@ export const columns = [
     width: -1,
   },
   {
-    title: '评论数量',
-    key: 'commentCount',
-    align: 'left',
-    width: -1,
-  },
-  {
-    title: '点赞数量',
-    key: 'likeCount',
-    align: 'left',
-    width: -1,
-  },
-  {
-    title: '收藏数量',
-    key: 'favoriteCount',
-    align: 'left',
-    width: -1,
-  },
-  {
-    title: '浏览数量',
+    title: '浏览数',
     key: 'viewCount',
     align: 'left',
     width: -1,
   },
   {
-    title: '最后回复用户ID',
-    key: 'lastReplyUserId',
+    title: '评论数',
+    key: 'commentCount',
     align: 'left',
     width: -1,
   },
   {
-    title: '最后回复时间',
-    key: 'lastReplyAt',
-    align: 'left',
-    width: -1,
-  },
-  {
-    title: '修改时间',
-    key: 'updatedAt',
-    align: 'left',
-    width: -1,
-  },
-  {
-    title: '创建时间',
+    title: '发布时间',
     key: 'createdAt',
     align: 'left',
     width: -1,

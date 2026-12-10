@@ -16,6 +16,7 @@
       :headers="uploadHeaders"
       :data="{ type: 0 }"
       @finish="finish"
+      @error="handleError"
       name="file"
       :max="maxUpload"
       :accept="accept"
@@ -48,7 +49,7 @@
   export interface Props {
     width?: string;
     maxUpload?: number;
-    finishCall?: Function | null;
+    finishCall?: ((attachment: Attachment, success: boolean) => void) | null;
     uploadType?: FileType;
     accept?: string;
   }
@@ -77,16 +78,20 @@
     return getFileType(props.uploadType);
   });
 
-  //上传结束
-  function finish({ event: Event }) {
-    const res = JSON.parse(Event.target.response);
-    const infoField = componentSetting.upload.apiSetting.infoField;
-    const { code } = res;
-    const msg = res.msg || res.message || '上传失败';
-    const result = res[infoField] as Attachment;
+  function handleError() {
+    message.error('上传失败，请重试');
+  }
 
-    //成功
-    if (code === ResultEnum.SUCCESS) {
+  function finish({ event }: { event?: ProgressEvent }) {
+    let res;
+    try {
+      res = JSON.parse((event?.target as XMLHttpRequest | null)?.responseText ?? '');
+    } catch {
+      handleError();
+      return;
+    }
+    const result = res?.[componentSetting.upload.apiSetting.infoField] as Attachment | undefined;
+    if (res?.code === ResultEnum.SUCCESS && result?.fileUrl) {
       fileList.value.push({
         id: result.md5,
         name: result.name,
@@ -99,10 +104,8 @@
         props.finishCall(result, true);
       }
     } else {
-      message.error(msg);
-      if (props.finishCall !== null) {
-        props.finishCall(result, false);
-      }
+      message.error(res?.msg || res?.message || '上传失败');
+      if (result) props.finishCall?.(result, false);
     }
   }
 

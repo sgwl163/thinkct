@@ -72,6 +72,7 @@ func (c *cSite) Channel(ctx context.Context, req *v1.ChannelReq) (res *v1.Channe
 	res.List = data.List
 	res.Total = data.Total
 	res.Page = data.Page
+	res.Limit = data.Limit
 	res.PageContent = data.PageContent
 	res.RelatedList = data.RelatedList
 	res.HotList = data.HotList
@@ -81,8 +82,9 @@ func (c *cSite) Channel(ctx context.Context, req *v1.ChannelReq) (res *v1.Channe
 // Content 获取内容详情
 func (c *cSite) Content(ctx context.Context, req *v1.ContentReq) (res *v1.ContentRes, err error) {
 	data, err := service.ApiSite().Content(ctx, sitein.ContentInp{
-		Id:      req.Id,
-		Channel: req.Channel,
+		Id:          req.Id,
+		Channel:     req.Channel,
+		ListChannel: req.ListChannel,
 	})
 	if err != nil {
 		return nil, err
@@ -96,6 +98,7 @@ func (c *cSite) Content(ctx context.Context, req *v1.ContentReq) (res *v1.Conten
 	res.HotList = data.HotList
 	res.Prev = data.Prev
 	res.Next = data.Next
+	res.ListChannel = data.ListChannel
 	return res, nil
 }
 

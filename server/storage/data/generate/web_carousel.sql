@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS `hg_web_carousel` (
   `image` varchar(512) NOT NULL DEFAULT '' COMMENT '图片',
   `alt` varchar(255) NOT NULL DEFAULT '' COMMENT '图片替代文本',
   `aspect_ratio` varchar(32) NOT NULL DEFAULT '16/9' COMMENT '图片宽高比',
+  `show_title` tinyint(1) NOT NULL DEFAULT 1 COMMENT '是否显示标题内容',
   `sort` int NOT NULL DEFAULT 0 COMMENT '排序',
   `status` tinyint(1) NOT NULL DEFAULT 1 COMMENT '状态',
   `created_at` datetime DEFAULT NULL COMMENT '创建时间',
@@ -21,8 +22,8 @@ CREATE TABLE IF NOT EXISTS `hg_web_carousel` (
   KEY `idx_status_sort` (`status`,`sort`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='网站_首页轮播';
 
-INSERT INTO `hg_web_carousel` (`id`, `title`, `description`, `cta_text`, `cta_link`, `color`, `image`, `alt`, `aspect_ratio`, `sort`, `status`, `created_at`, `updated_at`)
-SELECT s.`id`, s.`title`, s.`description`, s.`cta_text`, s.`cta_link`, s.`color`, s.`image`, s.`alt`, s.`aspect_ratio`, s.`sort`, 1, NOW(), NOW()
+INSERT INTO `hg_web_carousel` (`id`, `title`, `description`, `cta_text`, `cta_link`, `color`, `image`, `alt`, `aspect_ratio`, `show_title`, `sort`, `status`, `created_at`, `updated_at`)
+SELECT s.`id`, s.`title`, s.`description`, s.`cta_text`, s.`cta_link`, s.`color`, s.`image`, s.`alt`, s.`aspect_ratio`, 1, s.`sort`, 1, NOW(), NOW()
 FROM (
   SELECT 1 AS `id`, '追求无限可能' AS `title`, '通过我们的数据驱动解决方案实现生产率和可持续发展目标。' AS `description`, '查看我们的实现方式' AS `cta_text`, '/products' AS `cta_link`, 'emerald-blue' AS `color`, '/images/vcdon/slides1.jpg' AS `image`, '服务器机房中手持 iPad 的女性工作人员' AS `alt`, '16/9' AS `aspect_ratio`, 1 AS `sort`
   UNION ALL SELECT 2, '第十版年度智能制造现状', '为您的数字战略制定基准，探索全球杰出范例，并揭示 2025 年的投资趋势。', '获取报告', '/news_hy/detail/1', 'purple-cyan', '/images/vcdon/slides2.jpg', '霓虹蓝绿波', '3000/884', 2

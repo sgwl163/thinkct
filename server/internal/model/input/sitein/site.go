@@ -58,6 +58,7 @@ type CarouselItem struct {
 	Image       string `json:"image"`
 	Alt         string `json:"alt"`
 	AspectRatio string `json:"aspectRatio"`
+	ShowTitle   int    `json:"showTitle"`
 }
 
 // HomeModel 获取首页聚合数据出参
@@ -83,6 +84,7 @@ type ChannelModel struct {
 	List        interface{}              `json:"list"`
 	Total       int                      `json:"total"`
 	Page        int                      `json:"page"`
+	Limit       int                      `json:"limit,omitempty"`
 	PageContent *ChannelPageContent      `json:"pageContent,omitempty"`
 	RelatedList []*webin.ChannelMetadata `json:"relatedList"`
 	HotList     interface{}              `json:"hotList"`
@@ -95,8 +97,9 @@ type ChannelPageContent struct {
 
 // ContentInp 获取内容详情入参
 type ContentInp struct {
-	Id      uint
-	Channel string
+	Id          uint
+	Channel     string
+	ListChannel string
 }
 
 // ContentAuthor 内容作者公开信息
@@ -122,6 +125,7 @@ type ContentModel struct {
 	HotList     interface{}              `json:"hotList"`
 	Prev        interface{}              `json:"prev"`
 	Next        interface{}              `json:"next"`
+	ListChannel string                   `json:"listChannel,omitempty"`
 }
 
 // SearchInp 搜索入参

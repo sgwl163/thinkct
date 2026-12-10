@@ -46,15 +46,17 @@ type ChannelRes struct {
 	List        interface{}                `json:"list" dc:"关联的文章或产品列表"`
 	Total       int                        `json:"total" dc:"关联数据的总记录数"`
 	Page        int                        `json:"page" dc:"当前页码"`
+	Limit       int                        `json:"limit,omitempty" dc:"实际每页条数"`
 	PageContent *sitein.ChannelPageContent `json:"pageContent,omitempty" dc:"单页内容，仅单页频道返回"`
 	RelatedList interface{}                `json:"relatedList" dc:"相关分类(同级栏目)"`
 	HotList     interface{}                `json:"hotList" dc:"热门内容"`
 }
 
 type ContentReq struct {
-	g.Meta  `path:"/site/content" method:"get" tags:"前台内容" summary:"获取文章或产品的详情内容"`
-	Id      uint   `json:"id" v:"required#内容ID不能为空" dc:"内容ID"`
-	Channel string `json:"channel" v:"required#栏目不能为空" dc:"所属栏目ID或自定义名称(diyname)"`
+	g.Meta      `path:"/site/content" method:"get" tags:"前台内容" summary:"获取文章或产品的详情内容"`
+	Id          uint   `json:"id" v:"required#内容ID不能为空" dc:"内容ID"`
+	Channel     string `json:"channel" v:"required#栏目不能为空" dc:"所属栏目ID或自定义名称(diyname)"`
+	ListChannel string `json:"listChannel" dc:"可选，仅用于上一篇/下一篇的栏目ID或自定义名称(diyname)"`
 }
 
 type ContentRes struct {
@@ -66,6 +68,7 @@ type ContentRes struct {
 	HotList     interface{} `json:"hotList" dc:"热门内容"`
 	Prev        interface{} `json:"prev" dc:"上一条内容"`
 	Next        interface{} `json:"next" dc:"下一条内容"`
+	ListChannel string      `json:"listChannel,omitempty" dc:"实际用于翻篇的栏目别名"`
 }
 
 type SearchReq struct {

@@ -24,6 +24,7 @@ type WebCarouselColumns struct {
 	Id          string // 轮播ID
 	Title       string // 标题
 	Description string // 描述
+	ShowTitle   string //
 	CtaText     string // 按钮文字
 	CtaLink     string // 按钮链接
 	Color       string // 配色主题
@@ -42,6 +43,7 @@ var webCarouselColumns = WebCarouselColumns{
 	Id:          "id",
 	Title:       "title",
 	Description: "description",
+	ShowTitle:   "show_title",
 	CtaText:     "cta_text",
 	CtaLink:     "cta_link",
 	Color:       "color",

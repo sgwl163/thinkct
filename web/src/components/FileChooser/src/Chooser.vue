@@ -78,6 +78,7 @@
                         {{ item.kind === 'image' ? '预览' : '下载' }}
                       </n-button>
                       <n-button
+                        v-if="!selectionOnly"
                         strong
                         secondary
                         size="tiny"
@@ -143,6 +144,7 @@
     fileList: string[] | null;
     maxNumber?: number;
     fileType?: FileType;
+    selectionOnly?: boolean;
   }
 
   const props = withDefaults(defineProps<Props>(), {
@@ -299,7 +301,7 @@
       const data: KindOption = {
         label: () => h(NEllipsis, null, { default: () => item.label }),
         key: item.key.toString(),
-        extra: () => (item.key !== '' ? createExtraContent(item) : null),
+        extra: () => (!props.selectionOnly && item.key !== '' ? createExtraContent(item) : null),
         icon: constantRouterIcon[item.extra] || null,
         disabled: isDisabledKindOption(item),
       };
@@ -345,13 +347,20 @@
 
   function loadList() {
     loading.value = true;
-    List({ ...params.value, ...searchFormRef.value?.formModel }).then((res) => {
-      dataSource.value = res.list;
-      params.value.page = res.page;
-      params.value.pageSize = res.pageSize;
-      params.value.pageCount = res.pageCount;
-      loading.value = false;
-    });
+    List({ ...params.value, ...searchFormRef.value?.formModel })
+      .then((res) => {
+        dataSource.value = res.list;
+        params.value.page = res.page;
+        params.value.pageSize = res.pageSize;
+        params.value.pageCount = res.pageCount;
+      })
+      .catch(() => {
+        dataSource.value = [];
+        params.value.pageCount = 0;
+      })
+      .finally(() => {
+        loading.value = false;
+      });
   }
 
   function isEmptyDataSource(): boolean {

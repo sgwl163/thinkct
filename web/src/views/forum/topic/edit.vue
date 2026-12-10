@@ -73,8 +73,15 @@
                 </n-form-item>
               </n-gi>
               <n-gi span="1">
-                <n-form-item label="主题图片，英文逗号分隔" path="images">
-                  <Editor style="height: 450px" id="images" v-model:value="formValue.images" />
+                <n-form-item label="主题图片" path="images">
+                  <FileChooser
+                    :value="topicImages"
+                    :max-number="20"
+                    file-type="image"
+                    accept="image/*"
+                    selection-only
+                    @update:value="updateTopicImages"
+                  />
                 </n-form-item>
               </n-gi>
               <n-gi span="1">
@@ -165,8 +172,9 @@
 </template>
 <script lang="ts" setup>
   import { Edit, View } from '@/api/forum/topic';
-  import { State, newState, rules } from './model';
+  import { State, newState, parseTopicImages, rules } from './model';
   import Editor from '@/components/Editor/editor.vue';
+  import FileChooser from '@/components/FileChooser/index.vue';
   import DatePicker from '@/components/DatePicker/datePicker.vue';
   import { useProjectSettingStore } from '@/store/modules/projectSetting';
   import { useMessage } from 'naive-ui';
@@ -185,10 +193,22 @@
     return adaModalWidth(840);
   });
   const isFormValid = ref(true);
+  const topicImages = computed(() => parseTopicImages(formValue.value.images));
+
+  function updateTopicImages(value: string | string[] | null) {
+    const urls = value ? (Array.isArray(value) ? value : [value]) : [];
+    formValue.value.images = urls.join(',');
+  }
 
   // 提交表单
   function confirmForm(e) {
     e.preventDefault();
+    if (loading.value || formBtnLoading.value) return;
+    if (!topicImages.value.length) {
+      message.warning('请至少选择一张主题图片');
+      return;
+    }
+    formValue.value.images = topicImages.value.join(',');
     formRef.value.validate((errors) => {
       if (!errors) {
         formBtnLoading.value = true;

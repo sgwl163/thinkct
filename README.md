@@ -6,10 +6,10 @@
     </p>
     <p align="center">
         <a href="https://goframe.org/pages/viewpage.action?pageId=1114119" target="_blank">
-	        <img src="https://img.shields.io/badge/goframe-2.10.0-green" alt="goframe">
+	        <img src="https://img.shields.io/badge/goframe-2.10.3-green" alt="goframe">
 	    </a>
 	    <a href="https://v3.vuejs.org/" target="_blank">
-	        <img src="https://img.shields.io/badge/vue.js-vue3.4-green" alt="vue">
+	        <img src="https://img.shields.io/badge/vue.js-3.5.44-green" alt="vue">
 	    </a>
 	    <a href="https://www.naiveui.com" target="_blank">
 	        <img src="https://img.shields.io/badge/naiveui-%3E2.44.1-blue" alt="naiveui">
@@ -36,10 +36,40 @@
 -  [https://hotgo.facms.cn/admin](https://hotgo.facms.cn/admin)
 >  账号：admin  密码：123456
 
-### 使用文档
+## 开发环境与目录
+
+- `server/` 存放 Go API 服务和插件。当前使用 Go 1.24.4 和 GoFrame 2.10.3，版本以 `server/go.mod` 为准。
+- `web/` 存放 Vue 3 管理后台，使用 Vite、TypeScript 和 Naive UI。当前支持 Node.js 22.12 及以上的 22.x 版本，或 Node.js 24 及以上版本。依赖与命令以 `web/package.json` 和 `web/pnpm-lock.yaml` 为准。
+- `docs/` 存放安装指南及各模块的 API 文档。
+
+## 使用文档
 
 [安装文档](docs/guide-zh-CN/start-installation.md) · [本地文档](docs/guide-zh-CN/README.md) · [更新历史](docs/guide-zh-CN/start-update-log.md) · [常见问题](docs/guide-zh-CN/start-issue.md)
 
+门户接入可参考 [站点 API](docs/api_site_doc.md)、[论坛 API](docs/api_forum_doc.md) 和 [用户 API](docs/api_user_doc.md)。
+
+## CMS 与 ThinkCT 门户
+
+HotGo 后台负责管理站点配置、导航、栏目与内容。独立部署的 ThinkCT 门户通过 HTTP API 读取数据，并使用当前主题渲染页面。
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/site/index` | 读取站点配置和导航 |
+| `GET /api/site/home` | 读取首页聚合数据，包括轮播图 |
+| `GET /api/site/channel?channel=about` | 按栏目别名读取栏目、面包屑和单页正文 |
+| `GET /api/site/content` | 读取内容详情 |
+| `GET /api/site/search` | 全站搜索 |
+| `POST /api/site/feedback` | 提交在线留言 |
+
+本地联调时，在 ThinkCT 的 `.env.local` 中将 `API_BACKEND_URL` 设为 HotGo 服务地址，例如 `http://localhost:8000`。先确认站点接口可访问，再启动门户。部署到其他端口时使用实际的 HotGo 地址。
+
+### 配置 CMS 单页
+
+1. 在后台新增或编辑栏目，将类型设置为单页（`page`）。
+2. 填写一段式栏目别名和模板标识。例如别名 `about` 对应门户地址 `/about`，模板标识 `about` 对应前端主题的 `page/about.tsx`。
+3. 填写栏目名称、描述和正文，启用栏目并按需设置访问权限。发布后，在门户访问栏目地址并检查实际套用的主题。
+
+栏目别名用于 API 查询和门户路由，模板标识决定展示样式。两者可以不同。ThinkCT 通过通用栏目路由渲染单页，复用已有模板时只需配置栏目。若站点 API 返回有效的 `siteTheme`，ThinkCT 优先使用该值，也可在缺省时通过前端环境变量 `SITE_THEME` 指定 `default`、`phups` 或 `vcdon`。
 
 ## 特征
 * 高生产率：极强的可扩展性，应用化、模块化、插件化机制敏捷开发，几分钟即可搭建一个应用开发骨架。
@@ -117,7 +147,7 @@
 >
 > naive-ui-admin [https://github.com/jekip/naive-ui-admin](https://github.com/jekip/naive-ui-admin)
 >
-> websocket [https://github.com/gorilla/websocket](github.com/gorilla/websocket)
+> websocket [https://github.com/gorilla/websocket](https://github.com/gorilla/websocket)
 > 
 > casbin [https://github.com/casbin/casbin](https://github.com/casbin/casbin)
 >

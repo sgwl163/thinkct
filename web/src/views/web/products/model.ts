@@ -4,6 +4,7 @@ import { cloneDeep } from 'lodash-es';
 import { FormSchema } from '@/components/Form';
 import { defRangeShortcuts, timestampToTime } from '@/utils/dateUtil';
 import { renderImage } from '@/utils';
+import { parseImageList } from '@/utils/urlUtils';
 import { useDictStore } from '@/store/modules/dict';
 import { TreeOption } from '@/api/web/channel/index';
 
@@ -254,13 +255,8 @@ export const columns = [
     align: 'center',
     width: 70,
     render(row: State) {
-      if (row.image) {
-        return renderImage(row.image);
-      } else if (row.images && row.images.length > 0) {
-        const imagesList = row.images.split(',');
-        return renderImage(imagesList[0]);
-      }
-      return renderImage('暂无封面');
+      const cover = parseImageList(row.image)[0] ?? parseImageList(row.images)[0];
+      return cover ? renderImage(cover) : '—';
     },
   },
   // {

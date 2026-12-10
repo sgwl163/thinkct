@@ -13,9 +13,11 @@
       <n-scrollbar style="max-height: 87vh" class="pr-5">
         <n-spin :show="loading" description="请稍候...">
           <n-form
+            :key="editSession"
             ref="formRef"
             :model="formValue"
             :rules="rules"
+            :disabled="loading || formBtnLoading"
             :label-placement="settingStore.isMobile ? 'top' : 'left'"
             :label-width="90"
             class="py-4"
@@ -74,21 +76,27 @@
                       </n-form-item>
                     </n-gi>
                     <n-gi :span="2">
-                      <n-form-item label="封面图片" path="image">
-                        <div style="width: 100%">
-                          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <UploadImage v-model:value="formValue.image" :max-number="1" />
-                            <UploadImage
-                              v-if="formValue.image || imagesArray.length > 0"
-                              :value="imagesArray"
-                              :max-number="20"
-                              @update:value="onImagesChange"
-                            />
-                          </div>
-                          <n-text depth="3" style="font-size: 12px; margin-top: 6px; display: block">
-                            左侧为文章封面，右侧可追加图集，建议尺寸 800×800
-                          </n-text>
-                        </div>
+                      <n-form-item label="文章图集" path="images">
+                        <UploadImage
+                          class="w-full"
+                          :value="imagesArray"
+                          :max-number="20"
+                          multiple
+                          @update:value="onImagesChange"
+                          @uploading-change="galleryUploading = $event"
+                        >
+                          <template #item-footer="{ index, moveToFront }">
+                            <n-tag v-if="index === 0" size="small" :type="hasLegacyCover ? 'default' : 'info'">
+                              {{ hasLegacyCover ? '图集首图' : '前台封面' }}
+                            </n-tag>
+                            <n-button v-else text size="tiny" :disabled="loading || formBtnLoading || galleryUploading" @click="moveToFront()">
+                              移到首位
+                            </n-button>
+                          </template>
+                        </UploadImage>
+                        <template #feedback>
+                          选填，最多 20 张。{{ hasLegacyCover ? '前台仍使用已有封面。' : '前台使用图集首图作为封面。' }}
+                        </template>
                       </n-form-item>
                     </n-gi>
                   </n-grid>
@@ -97,7 +105,7 @@
                 <!-- 文章内容 -->
                 <div class="section-block">
                   <div class="section-title">文章内容</div>
-                  <n-form-item label="文章内容" path="content">
+                  <n-form-item :show-label="false" path="content">
                     <Editor class="article-content-editor" v-model:value="formValue.content" />
                   </n-form-item>
                 </div>
@@ -208,7 +216,14 @@
       <template #action>
         <n-space>
           <n-button @click="requestClose">取消</n-button>
-          <n-button type="primary" :loading="formBtnLoading" @click="confirmForm">保存</n-button>
+          <n-button
+            type="primary"
+            :loading="formBtnLoading"
+            :disabled="loading || galleryUploading"
+            @click="confirmForm"
+          >
+            {{ galleryUploading ? '图片上传中…' : '保存' }}
+          </n-button>
         </n-space>
       </template>
     </n-modal>
@@ -226,6 +241,7 @@
   import { useProjectSettingStore } from '@/store/modules/projectSetting';
   import { useDialog, useMessage } from 'naive-ui';
   import { adaModalWidth } from '@/utils/hotgo';
+  import { parseImageList } from '@/utils/urlUtils';
 
   const emit = defineEmits(['reloadTable']);
   const message = useMessage();
@@ -237,6 +253,8 @@
   const formValue = ref<State>(newState(null));
   const formRef = ref<any>({});
   const formBtnLoading = ref(false);
+  const editSession = ref(0);
+  const galleryUploading = ref(false);
   const dialogWidth = computed(() => adaModalWidth(1400));
 
   // 频道树选项
@@ -285,17 +303,7 @@ loadChannelOptions();
   }
   loadTagsOptions();
 
-  function parseImageList(value: string | string[] | null | undefined): string[] {
-    if (!value) return [];
-    if (Array.isArray(value)) return value.filter(Boolean);
-    try {
-      const parsed = JSON.parse(value);
-      if (Array.isArray(parsed)) return parsed.filter(Boolean);
-    } catch {
-      // Keep compatibility with the legacy comma-separated storage format.
-    }
-    return value.split(',').map((item) => item.trim()).filter(Boolean);
-  }
+  const hasLegacyCover = computed(() => parseImageList(formValue.value.image).length > 0);
 
   // 图集：字符串或 JSON 数组 <-> 数组互转
   const imagesArray = computed<string[]>(() => parseImageList(formValue.value.images));
@@ -352,12 +360,13 @@ loadChannelOptions();
 
   function confirmForm(e) {
     e.preventDefault();
+    if (loading.value || formBtnLoading.value || galleryUploading.value) return;
+    const session = editSession.value;
     formRef.value.validate((errors) => {
+      if (!showModal.value || session !== editSession.value || formBtnLoading.value || galleryUploading.value) return;
       if (!errors) {
         formBtnLoading.value = true;
         const submitData = cloneDeep(formValue.value);
-        const imageList = parseImageList(submitData.image);
-        submitData.image = imageList[0] || '';
         submitData.images = parseImageList(submitData.images).join(',');
         if (submitData.publishTime) {
           submitData.publishTime = Math.floor(submitData.publishTime / 1000);
@@ -379,6 +388,10 @@ loadChannelOptions();
 
   function requestClose() {
     if (formBtnLoading.value) return;
+    if (galleryUploading.value) {
+      message.warning('请等待图片上传完成');
+      return;
+    }
     if (loading.value || isEqual(formValue.value, initialValue.value)) {
       closeForm();
       return;
@@ -394,10 +407,13 @@ loadChannelOptions();
 
   function closeForm() {
     showModal.value = false;
-    loading.value = false;
   }
 
   function openModal(state: State) {
+    if (formBtnLoading.value) return;
+    const session = ++editSession.value;
+    galleryUploading.value = false;
+    loading.value = false;
     showModal.value = true;
     if (!state || state.id < 1) {
       formValue.value = newState(state);
@@ -407,6 +423,7 @@ loadChannelOptions();
     loading.value = true;
     View({ id: state.id })
       .then((res) => {
+        if (!showModal.value || session !== editSession.value) return;
         // 后端返回的 publishTime 是 10 位时间戳（秒），前端组件需要 13 位（毫秒）
         if (res && res.publishTime) {
           if (String(res.publishTime).length === 10) {
@@ -418,7 +435,7 @@ loadChannelOptions();
         initialValue.value = cloneDeep(formValue.value);
       })
       .finally(() => {
-        loading.value = false;
+        if (showModal.value && session === editSession.value) loading.value = false;
       });
   }
 
@@ -449,10 +466,8 @@ loadChannelOptions();
     padding: 16px 20px 4px;
   }
 
-  :deep(.article-content-editor),
-  :deep(.article-content-editor .ql-container),
-  :deep(.article-content-editor .ql-editor) {
-    min-height: 500px;
+  .article-content-editor {
+    height: 500px;
   }
 
   .section-title {

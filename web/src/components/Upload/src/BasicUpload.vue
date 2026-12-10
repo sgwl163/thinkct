@@ -1,7 +1,7 @@
 <template>
   <div>
     <div class="w-full">
-      <div class="upload">
+      <div class="upload" :class="{ 'upload-dark': getDarkTheme }">
         <div class="upload-card">
           <!--图片列表-->
           <div
@@ -35,18 +35,26 @@
                 </n-icon>
               </div>
             </div>
+            <div v-if="$slots['item-footer']" class="upload-card-item-footer">
+              <slot
+                name="item-footer"
+                v-bind="{ index, moveToFront: () => moveToFront(index) }"
+              ></slot>
+            </div>
           </div>
 
           <!--上传图片-->
           <div
             class="upload-card-item upload-card-item-select-picture"
             :style="getCSSProperties"
-            v-if="imgList.length < maxNumber"
+            v-show="imgList.length < maxNumber"
           >
             <n-upload
               v-bind="$props"
               :file-list-style="{ display: 'none' }"
               @before-upload="beforeUpload"
+              @change="handleChange"
+              @error="handleError"
               @finish="finish"
             >
               <div class="flex flex-col justify-center">
@@ -73,7 +81,8 @@
 </template>
 
 <script lang="ts">
-  import { defineComponent, toRefs, reactive, computed, watch, onMounted, ref } from 'vue';
+  import { computed, defineComponent, onBeforeUnmount, ref, watch } from 'vue';
+  import type { UploadFileInfo, UploadOnChange, UploadOnFinish } from 'naive-ui';
   import { EyeOutlined, DeleteOutlined, PlusOutlined, CloudDownloadOutlined } from '@vicons/antd';
   import { basicProps } from './props';
   import { useMessage, useDialog } from 'naive-ui';
@@ -84,6 +93,7 @@
   import { isArray, isJsonString, isNullOrUnDef, isUrl } from '@/utils/is';
   import { getFileExt } from '@/utils/urlUtils';
   import { errorImg } from '@/utils/hotgo';
+  import { useDesignSetting } from '@/hooks/setting/useDesignSetting';
   const globSetting = useGlobSetting();
 
   export default defineComponent({
@@ -93,7 +103,7 @@
     props: {
       ...basicProps,
     },
-    emits: ['uploadChange', 'delete'],
+    emits: ['uploadChange', 'delete', 'uploading-change'],
     setup(props, { emit }) {
       const getCSSProperties = computed(() => {
         return {
@@ -103,6 +113,7 @@
       });
 
       const previewRef = ref();
+      const { getDarkTheme } = useDesignSetting();
       const message = useMessage();
       const dialog = useDialog();
       const uploadTitle = ref(props.fileType === 'image' ? '上传图片' : '上传附件');
@@ -116,67 +127,38 @@
         };
       });
 
-      const state = reactive({
-        showModal: false,
-        previewUrl: '',
-        originalImgList: [] as string[],
-        imgList: [] as string[],
+      const imgList = ref<string[]>([]);
+      const pendingIds = new Set<string>();
+      let active = true;
+      onBeforeUnmount(() => {
+        active = false;
+        pendingIds.clear();
       });
 
-      //赋值默认图片显示
-      watch(
-        () => props.value,
-        () => {
-          loadValue(props.value);
-          return;
-        },
-        {
-          immediate: true,
-          deep: true,
-        }
-      );
+      watch(() => (props.maxNumber === 1 ? props.value : props.values), loadValue, {
+        immediate: true,
+        deep: true,
+      });
 
-      watch(
-        () => props.values,
-        () => {
-          loadValue(props.values);
-          return;
-        },
-        {
-          immediate: true,
-          deep: true,
-        }
-      );
-
-      // 加载默认
-      function loadValue(value: any) {
-        if (value === undefined || value === null) {
-          return;
-        }
-
-        let data: string[] = [];
-        if (isJsonString(value)) {
+      function loadValue(value: unknown) {
+        if (typeof value === 'string' && isJsonString(value)) {
           value = JSON.parse(value);
         }
+        const data = isArray(value) ? value : [value];
+        imgList.value = data
+          .filter((item): item is string => typeof item === 'string' && item !== '')
+          .map(getImgUrl);
+      }
 
-        // 单图模式
-        if (typeof value === 'string') {
-          if (value !== '') {
-            data.push(value);
-          }
-        } else {
-          // 多图模式
-          data = value;
-        }
+      function emitValue() {
+        emit('uploadChange', props.maxNumber === 1 ? (imgList.value[0] ?? '') : [...imgList.value]);
+      }
 
-        if (!isArray(data) || data.length === 0) {
-          return;
-        }
-
-        state.imgList = data.map((item) => {
-          return getImgUrl(item);
-        });
-        state.originalImgList = state.imgList;
+      function moveToFront(index: number) {
+        if (pendingIds.size || index < 1 || index >= imgList.value.length) return;
+        const [image] = imgList.value.splice(index, 1);
+        imgList.value.unshift(image);
+        emitValue();
       }
 
       //预览
@@ -189,24 +171,19 @@
         window.open(url);
       }
 
-      //删除
       function remove(index: number) {
+        const url = imgList.value[index];
         dialog.info({
           title: '提示',
           content: '你确定要删除吗？',
           positiveText: '确定',
           negativeText: '取消',
           onPositiveClick: () => {
-            state.imgList.splice(index, 1);
-            state.originalImgList.splice(index, 1);
-            if (props.maxNumber === 1) {
-              emit('uploadChange', '');
-            } else {
-              emit('uploadChange', state.originalImgList);
-            }
-            emit('delete', state.originalImgList);
+            if (!active || imgList.value[index] !== url) return;
+            imgList.value.splice(index, 1);
+            emitValue();
+            emit('delete', [...imgList.value]);
           },
-          onNegativeClick: () => {},
         });
       }
 
@@ -224,8 +201,14 @@
       }
 
       //上传之前
-      function beforeUpload({ file }) {
+      function beforeUpload({ file }: { file: UploadFileInfo }) {
         const fileInfo = file.file;
+        if (!active || !fileInfo) return false;
+        // Reserve space before Naive UI adds the files from a single selection to its queue.
+        if (imgList.value.length + pendingIds.size >= props.maxNumber) {
+          message.warning(`最多可上传 ${props.maxNumber} 个文件`);
+          return false;
+        }
         // 设置最大值，则判断
         if (props.maxSize && fileInfo.size / 1024 / 1024 >= props.maxSize) {
           message.error(`上传文件最大值不能超过${props.maxSize}M`);
@@ -243,48 +226,54 @@
           return false;
         }
 
+        pendingIds.add(file.id);
+        if (pendingIds.size === 1) emit('uploading-change', true);
         return true;
       }
 
-      //上传结束
-      function finish({ event: Event }) {
-        const res = JSON.parse(Event.target.response);
-        const infoField = componentSetting.upload.apiSetting.infoField;
-        const imgField = componentSetting.upload.apiSetting.imgField;
-        const { code } = res;
-        const msg = res.msg || res.message || '上传失败';
-        const result = res[infoField];
-        //成功
-        if (code === ResultEnum.SUCCESS) {
-          let imgUrl: string = getImgUrl(result[imgField]);
-          state.imgList.push(imgUrl);
-          state.originalImgList = state.imgList;
-          if (props.maxNumber === 1) {
-            emit('uploadChange', imgUrl);
-          } else {
-            emit('uploadChange', state.originalImgList);
-          }
-        } else {
-          message.error(msg);
-        }
+      function settle(id: string) {
+        if (pendingIds.delete(id) && pendingIds.size === 0) emit('uploading-change', false);
       }
 
-      onMounted(async () => {
-        setTimeout(function () {
-          if (props.maxNumber === 1) {
-            loadValue(props.value);
+      const handleChange: UploadOnChange = ({ file }) => {
+        if (file.status === 'removed' || file.status === 'error') settle(file.id);
+      };
+
+      function handleError({ file }: { file: UploadFileInfo }) {
+        if (!pendingIds.has(file.id)) return;
+        message.error(`「${file.name}」上传失败，请重试`);
+        settle(file.id);
+      }
+
+      const finish: UploadOnFinish = ({ file, event }) => {
+        if (!pendingIds.has(file.id)) return;
+        try {
+          const res = JSON.parse((event?.target as XMLHttpRequest | null)?.responseText ?? '');
+          const { infoField, imgField } = componentSetting.upload.apiSetting;
+          const url = res?.[infoField]?.[imgField];
+          if (res?.code === ResultEnum.SUCCESS && typeof url === 'string' && url) {
+            imgList.value.push(getImgUrl(url));
+            emitValue();
           } else {
-            loadValue(props.values);
+            message.error(res?.msg || res?.message || '上传失败，请重试');
           }
-        }, 50);
-      });
+        } catch {
+          message.error('无法读取上传结果，请重试');
+        } finally {
+          settle(file.id);
+        }
+      };
+
       return {
         errorImg,
-        ...toRefs(state),
+        imgList,
         finish,
+        handleChange,
+        handleError,
         preview,
         download,
         remove,
+        moveToFront,
         beforeUpload,
         getCSSProperties,
         uploadTitle,
@@ -293,6 +282,7 @@
         Preview,
         previewRef,
         maxNumber,
+        getDarkTheme,
       };
     },
   });
@@ -337,7 +327,13 @@
           }
         }
 
+        &-footer {
+          flex: none;
+          margin-block-start: 4px;
+        }
+
         &-info {
+          min-height: 0;
           position: relative;
           height: 100%;
           padding: 0;
@@ -406,6 +402,20 @@
         .upload-title {
           color: #666;
         }
+      }
+    }
+
+    // 暗色取 Naive UI 暗色主题的边框、底色和次要文字色。
+    &-dark &-card-item {
+      border-color: rgba(255, 255, 255, 0.24);
+    }
+
+    &-dark &-card-item-select-picture {
+      background: rgba(255, 255, 255, 0.06);
+      color: rgba(255, 255, 255, 0.52);
+
+      .upload-title {
+        color: rgba(255, 255, 255, 0.52);
       }
     }
   }

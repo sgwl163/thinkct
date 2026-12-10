@@ -55,6 +55,27 @@ export function getNowUrl(): string {
   return w.protocol + '//' + w.host + w.pathname;
 }
 
+export function parseImageList(value: string | string[] | null | undefined): string[] {
+  let images: unknown = value;
+  if (typeof value === 'string') {
+    const raw = value.trim();
+    images = raw.split(',');
+    if (raw.startsWith('[')) {
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) images = parsed;
+      } catch {
+        // Older records can contain comma-separated URLs.
+      }
+    }
+  }
+  if (!Array.isArray(images)) return [];
+  return images
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 // 返回上一页
 export function goBackOrToPage(to: RouteLocationRaw): void {
   if (router.currentRoute.value.matched.length > 0) {

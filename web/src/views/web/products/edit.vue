@@ -1,7 +1,7 @@
 <template>
   <div>
     <n-modal
-      v-model:show="showModal"
+      :show="showModal"
       @update:show="(value) => { if (!value) requestClose(); }"
       :mask-closable="false"
       :show-icon="false"
@@ -13,9 +13,11 @@
       <n-scrollbar style="max-height: 87vh" class="pr-5">
         <n-spin :show="loading" description="请稍候...">
           <n-form
+            :key="editSession"
             ref="formRef"
             :model="formValue"
             :rules="rules"
+            :disabled="loading || formBtnLoading"
             :label-placement="settingStore.isMobile ? 'top' : 'left'"
             :label-width="90"
             class="py-4"
@@ -54,7 +56,6 @@
                           placeholder="请选择所属频道"
                           style="width: 100%"
                           clearable
-                          default-expand-all
                         />
                       </n-form-item>
                     </n-gi>
@@ -70,30 +71,32 @@
                           style="width: 100%"
                           multiple
                           clearable
-                          default-expand-all
                           @update:value="onChannelIdsChange"
                         />
                       </n-form-item>
                     </n-gi>
                     <n-gi :span="2">
-                      <n-form-item label="封面" path="image">
-                        <div style="width: 100%">
-                          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <UploadImage
-                              v-model:value="formValue.image"
-                              :max-number="1"
-                            />
-                            <UploadImage
-                              v-if="formValue.image || imagesArray.length > 0"
-                              :value="imagesArray"
-                              :max-number="20"
-                              @update:value="onImagesChange"
-                            />
-                          </div>
-                          <n-text depth="3" style="font-size: 12px; margin-top: 6px; display: block">
-                            左侧为商品封面，右侧可追加图集，建议尺寸 800×800
-                          </n-text>
-                        </div>
+                      <n-form-item label="产品图集" path="images">
+                        <UploadImage
+                          class="w-full"
+                          :value="imagesArray"
+                          :max-number="20"
+                          multiple
+                          @update:value="onImagesChange"
+                          @uploading-change="galleryUploading = $event"
+                        >
+                          <template #item-footer="{ index, moveToFront }">
+                            <n-tag v-if="index === 0" size="small" :type="hasLegacyCover ? 'default' : 'info'">
+                              {{ hasLegacyCover ? '图集首图' : '前台封面' }}
+                            </n-tag>
+                            <n-button v-else text size="tiny" :disabled="loading || formBtnLoading || galleryUploading" @click="moveToFront()">
+                              移到首位
+                            </n-button>
+                          </template>
+                        </UploadImage>
+                        <template #feedback>
+                          选填，最多 20 张。{{ hasLegacyCover ? '前台仍使用已有封面。' : '前台使用图集首图作为封面。' }}
+                        </template>
                       </n-form-item>
                     </n-gi>
                   </n-grid>
@@ -103,7 +106,13 @@
                 <div class="section-block">
                   <div class="section-title">商品详情</div>
                   <n-form-item label=" " :show-label="false" path="content">
-                    <Editor v-model:value="formValue.content" style="width: 100%; height: 500px" />
+                    <Editor
+                      v-if="showModal && !loading"
+                      v-model:value="formValue.content"
+                      :disabled="formBtnLoading"
+                      enable-text-color
+                      class="product-content-editor"
+                    />
                   </n-form-item>
                 </div>
               </div>
@@ -212,7 +221,14 @@
       <template #action>
         <n-space>
           <n-button @click="requestClose">取消</n-button>
-          <n-button type="primary" :loading="formBtnLoading" @click="confirmForm">保存</n-button>
+          <n-button
+            type="primary"
+            :loading="formBtnLoading"
+            :disabled="loading || galleryUploading"
+            @click="confirmForm"
+          >
+            {{ galleryUploading ? '图片上传中…' : '保存' }}
+          </n-button>
         </n-space>
       </template>
     </n-modal>
@@ -231,6 +247,7 @@
   import { useProjectSettingStore } from '@/store/modules/projectSetting';
   import { useDialog, useMessage } from 'naive-ui';
   import { adaModalWidth } from '@/utils/hotgo';
+  import { parseImageList } from '@/utils/urlUtils';
 
   const emit = defineEmits(['reloadTable']);
   const message = useMessage();
@@ -242,6 +259,8 @@
   const formValue = ref<State>(newState(null));
   const formRef = ref<any>({});
   const formBtnLoading = ref(false);
+  const editSession = ref(0);
+  const galleryUploading = ref(false);
   const dialogWidth = computed(() => adaModalWidth(1400));
 
   // 频道树选项
@@ -322,14 +341,10 @@
   }
   loadTagsOptions();
 
-  // 图集：字符串 <-> 数组互转
-  const imagesArray = computed<string[]>(() => {
-    const v = formValue.value.images;
-    if (!v) return [];
-    return v.split(',').map((s) => s.trim()).filter(Boolean);
-  });
+  const hasLegacyCover = computed(() => parseImageList(formValue.value.image).length > 0);
+  const imagesArray = computed(() => parseImageList(formValue.value.images));
   function onImagesChange(list: string | string[]) {
-    formValue.value.images = Array.isArray(list) ? list.join(',') : list;
+    formValue.value.images = parseImageList(list).join(',');
   }
 
   // 标志：逗号字符串 <-> 数组互转
@@ -381,7 +396,10 @@
 
   function confirmForm(e) {
     e.preventDefault();
+    if (loading.value || formBtnLoading.value || galleryUploading.value) return;
+    const session = editSession.value;
     formRef.value.validate((errors) => {
+      if (!showModal.value || session !== editSession.value || formBtnLoading.value || galleryUploading.value) return;
       if (!errors) {
         formBtnLoading.value = true;
         const submitData = cloneDeep(formValue.value);
@@ -405,6 +423,10 @@
 
   function requestClose() {
     if (formBtnLoading.value) return;
+    if (galleryUploading.value) {
+      message.warning('请等待图片上传完成');
+      return;
+    }
     if (loading.value || isEqual(formValue.value, initialValue.value)) {
       closeForm();
       return;
@@ -420,10 +442,13 @@
 
   function closeForm() {
     showModal.value = false;
-    loading.value = false;
   }
 
   function openModal(state: State) {
+    if (formBtnLoading.value) return;
+    const session = ++editSession.value;
+    galleryUploading.value = false;
+    loading.value = false;
     showModal.value = true;
     if (!state || state.id < 1) {
       formValue.value = newState(state);
@@ -433,15 +458,13 @@
     loading.value = true;
     View({ id: state.id })
       .then((res) => {
-        if (res && res.publishTime && String(res.publishTime).length === 10) {
-          res.publishTime = res.publishTime * 1000;
-        }
+        if (!showModal.value || session !== editSession.value) return;
         formValue.value = newState(res);
         onChannelIdsChange(channelIdsArray.value);
         initialValue.value = cloneDeep(formValue.value);
       })
       .finally(() => {
-        loading.value = false;
+        if (showModal.value && session === editSession.value) loading.value = false;
       });
   }
 
@@ -449,6 +472,10 @@
 </script>
 
 <style lang="less" scoped>
+  .product-content-editor {
+    height: 500px;
+  }
+
   .edit-layout {
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);

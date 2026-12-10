@@ -16,6 +16,7 @@ export class State {
   public image = ''; // 图片
   public alt = ''; // 图片替代文本
   public aspectRatio = '16/9'; // 图片宽高比
+  public showTitle = 1; // 是否显示标题内容
   public sort = 0; // 排序
   public status = 1; // 状态
   public createdAt = ''; // 创建时间

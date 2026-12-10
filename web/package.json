@@ -1,7 +1,7 @@
 {
   "name": "hotgo",
   "type": "module",
-  "version": "2.18.9",
+  "version": "2.19.0",
   "author": {
     "name": "MengShuai",
     "email": "133814250@qq.com",
@@ -37,8 +37,8 @@
     "@vicons/antd": "^0.13.0",
     "@vicons/ionicons5": "^0.13.0",
     "@vue/runtime-core": "^3.5.44",
-    "@vueup/vue-quill": "~1.2.1",
     "@vueuse/core": "^11.3.0",
+    "@wangeditor/editor": "5.1.23",
     "axios": "^1.20.0",
     "blueimp-md5": "^2.19.0",
     "codemirror": "6.0.2",
@@ -57,8 +57,6 @@
     "print-js": "^1.6.0",
     "qrcode.vue": "3.11.0",
     "qs": "^6.16.1",
-    "quill-image-uploader": "^1.3.0",
-    "quill-magic-url": "^4.2.0",
     "spark-md5": "^3.0.2",
     "throttle-debounce": "^5.0.2",
     "vfonts": "^0.0.3",

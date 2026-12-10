@@ -16,6 +16,7 @@ import (
 	"hotgo/internal/model/input/webin"
 	"hotgo/internal/service"
 
+	"github.com/gogf/gf/v2/container/gvar"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
@@ -101,16 +102,27 @@ func formatProductUrl(product *entity.ShopProduct, ch *webin.ChannelMetadata) {
 	}
 }
 
-// getChannelChildrenIds 递归获取频道的子频道ID
-func getChannelChildrenIds(ctx context.Context, id uint) []uint {
-	var ids []uint
-	var children []*webin.ChannelMetadata
-	_ = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("pid", id).Where("status", 1).Scan(&children)
-	for _, child := range children {
-		ids = append(ids, child.Id)
-		ids = append(ids, getChannelChildrenIds(ctx, child.Id)...)
+// getChannelIds returns the root and its enabled descendants, stopping at disabled branches.
+func getChannelIds(ctx context.Context, root uint) ([]uint, error) {
+	cols := dao.WebChannel.Columns()
+	ids := []uint{root}
+	seen := map[uint]bool{root: true}
+	for frontier := ids; len(frontier) > 0; {
+		children, err := dao.WebChannel.Ctx(ctx).WhereIn(cols.Pid, frontier).Where(cols.Status, consts.StatusEnabled).Array(cols.Id)
+		if err != nil {
+			return nil, err
+		}
+		frontier = nil
+		for _, child := range children {
+			id := child.Uint()
+			if !seen[id] {
+				seen[id] = true
+				frontier = append(frontier, id)
+			}
+		}
+		ids = append(ids, frontier...)
 	}
-	return ids
+	return ids, nil
 }
 
 // resolveChannelIds resolves channel IDs or diyname values, falling back to defaults.
@@ -140,23 +152,6 @@ func resolveChannelIds(ctx context.Context, value string, defaults []int) []int 
 	return ids
 }
 
-// getChannelIdsAndMap returns a channel and all enabled descendants for content queries.
-func getChannelIdsAndMap(ctx context.Context, channel *webin.ChannelMetadata) ([]uint, map[uint]*webin.ChannelMetadata) {
-	channelIds := append(getChannelChildrenIds(ctx, channel.Id), channel.Id)
-	channelMap := map[uint]*webin.ChannelMetadata{channel.Id: channel}
-	if len(channelIds) == 1 {
-		return channelIds, channelMap
-	}
-
-	var subChannels []*webin.ChannelMetadata
-	_ = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).WhereIn("id", channelIds).Where("status", 1).Scan(&subChannels)
-	for _, subChannel := range subChannels {
-		formatChannelUrl(subChannel)
-		channelMap[subChannel.Id] = subChannel
-	}
-	return channelIds, channelMap
-}
-
 // filterContentByChannelIds matches content assigned to a primary or secondary channel.
 func filterContentByChannelIds(m *gdb.Model, channelIdColumn, channelIdsColumn string, channelIds []uint) *gdb.Model {
 	if len(channelIds) == 0 {
@@ -181,10 +176,10 @@ func getContentChannelMap(ctx context.Context, contentChannelIds []uint) map[uin
 		return channelMap
 	}
 
+	cols := dao.WebChannel.Columns()
 	var channels []*webin.ChannelMetadata
-	_ = dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).WhereIn("id", contentChannelIds).Where("status", 1).Scan(&channels)
+	_ = dao.WebChannel.Ctx(ctx).Fields(cols.Id, cols.Diyname).WhereIn(cols.Id, contentChannelIds).Where(cols.Status, consts.StatusEnabled).Scan(&channels)
 	for _, channel := range channels {
-		formatChannelUrl(channel)
 		channelMap[channel.Id] = channel
 	}
 	return channelMap
@@ -226,7 +221,7 @@ func formatArticle(article *entity.WebArticle, channelMap map[uint]*webin.Channe
 	}
 	normalizeImageFields(&article.Image, &article.Images)
 	channel := channelMap[article.ChannelId]
-	if channel == nil {
+	if channel == nil || channel.Diyname == "" {
 		channel = fallbackChannel
 	}
 	formatArticleUrl(article, channel)
@@ -316,7 +311,7 @@ func formatProduct(product *entity.ShopProduct, channelMap map[uint]*webin.Chann
 	}
 	normalizeImageFields(&product.Image, &product.Images)
 	channel := channelMap[product.ChannelId]
-	if channel == nil {
+	if channel == nil || channel.Diyname == "" {
 		channel = fallbackChannel
 	}
 	formatProductUrl(product, channel)
@@ -455,13 +450,18 @@ func (s *sApiSite) Home(ctx context.Context, in sitein.HomeInp) (res *sitein.Hom
 				ChannelMetadata: ch,
 				List:            make([]*entity.ShopProduct, 0),
 			}
-			channelIds, channelMap := getChannelIdsAndMap(ctx, ch)
+			channelIds, scopeErr := getChannelIds(ctx, ch.Id)
+			if scopeErr != nil {
+				return nil, gerror.Wrap(scopeErr, "获取首页子栏目失败")
+			}
 
 			// 查询该栏目及子栏目下的产品内容
 			var chProducts []*entity.ShopProduct
-			err = dao.ShopProduct.Ctx(ctx).Where("status", "normal").WhereIn("channel_id", channelIds).Order("weigh desc, id desc").Limit(productsLimit).Scan(&chProducts)
+			cols := dao.ShopProduct.Columns()
+			err = dao.ShopProduct.Ctx(ctx).Where(cols.Status, "normal").WhereIn(cols.ChannelId, channelIds).
+				OrderDesc(cols.CreateTime).OrderDesc(cols.Id).Limit(productsLimit).Scan(&chProducts)
 			if err == nil && chProducts != nil {
-				formatProducts(chProducts, channelMap, ch)
+				formatProducts(chProducts, getContentChannelMap(ctx, getProductChannelIds(chProducts)), ch)
 				model.List = chProducts
 			}
 			res.ProductsChannels = append(res.ProductsChannels, model)
@@ -481,13 +481,18 @@ func (s *sApiSite) Home(ctx context.Context, in sitein.HomeInp) (res *sitein.Hom
 				ChannelMetadata: ch,
 				List:            make([]*entity.WebArticle, 0),
 			}
-			channelIds, channelMap := getChannelIdsAndMap(ctx, ch)
+			channelIds, scopeErr := getChannelIds(ctx, ch.Id)
+			if scopeErr != nil {
+				return nil, gerror.Wrap(scopeErr, "获取首页子栏目失败")
+			}
 
 			var chCases []*entity.WebArticle
 			// 经典案例一般带有图片 (数据库字段为 images)
-			err = dao.WebArticle.Ctx(ctx).Where("status", "normal").WhereIn("channel_id", channelIds).WhereNot("images", "").Order("weigh desc, id desc").Limit(casesLimit).Scan(&chCases)
+			cols := dao.WebArticle.Columns()
+			err = dao.WebArticle.Ctx(ctx).Where(cols.Status, "normal").WhereIn(cols.ChannelId, channelIds).WhereNot(cols.Images, "").
+				OrderDesc(cols.CreateTime).OrderDesc(cols.Id).Limit(casesLimit).Scan(&chCases)
 			if err == nil && chCases != nil {
-				formatArticles(chCases, channelMap, ch)
+				formatArticles(chCases, getContentChannelMap(ctx, getArticleChannelIds(chCases)), ch)
 				model.List = chCases
 			}
 			res.CasesChannels = append(res.CasesChannels, model)
@@ -507,12 +512,17 @@ func (s *sApiSite) Home(ctx context.Context, in sitein.HomeInp) (res *sitein.Hom
 				ChannelMetadata: ch,
 				List:            make([]*entity.WebArticle, 0),
 			}
-			channelIds, channelMap := getChannelIdsAndMap(ctx, ch)
+			channelIds, scopeErr := getChannelIds(ctx, ch.Id)
+			if scopeErr != nil {
+				return nil, gerror.Wrap(scopeErr, "获取首页子栏目失败")
+			}
 
 			var chNews []*entity.WebArticle
-			err = dao.WebArticle.Ctx(ctx).Where("status", "normal").WhereIn("channel_id", channelIds).Order("publish_time desc, id desc").Limit(newsLimit).Scan(&chNews)
+			cols := dao.WebArticle.Columns()
+			err = dao.WebArticle.Ctx(ctx).Where(cols.Status, "normal").WhereIn(cols.ChannelId, channelIds).
+				OrderDesc(cols.CreateTime).OrderDesc(cols.Id).Limit(newsLimit).Scan(&chNews)
 			if err == nil && chNews != nil {
-				formatArticles(chNews, channelMap, ch)
+				formatArticles(chNews, getContentChannelMap(ctx, getArticleChannelIds(chNews)), ch)
 				model.List = chNews
 			}
 			res.NewsChannels = append(res.NewsChannels, model)
@@ -540,25 +550,104 @@ func (s *sApiSite) Home(ctx context.Context, in sitein.HomeInp) (res *sitein.Hom
 	return res, nil
 }
 
-// handleList 提取列表查询逻辑
-func (s *sApiSite) handleList(ctx context.Context, m *gdb.Model, in sitein.ChannelInp, list interface{}) (totalCount int, err error) {
-	totalCount, err = m.Count()
-	if err == nil && totalCount > 0 {
-		err = m.Page(in.Page, in.Limit).Order("weigh desc, id desc").Scan(list)
+func contentPage(page, limit, defaultLimit, total int) (int, int) {
+	if limit <= 0 {
+		limit = defaultLimit
+	}
+	limit = min(limit, consts.WebChannelMaxPageSize)
+	lastPage := 1
+	if total > 0 {
+		lastPage = 1 + (total-1)/limit
+	}
+	return min(max(page, 1), lastPage), limit
+}
+
+// handleList counts first so even an out-of-range request returns the actual page.
+func handleList(m *gdb.Model, page, limit, defaultLimit int, orderColumn, idColumn string, list interface{}) (total, actualPage, actualLimit int, err error) {
+	total, err = m.Clone().Count()
+	if err != nil {
+		return
+	}
+	actualPage, actualLimit = contentPage(page, limit, defaultLimit, total)
+	if total > 0 {
+		err = m.Clone().Page(actualPage, actualLimit).OrderDesc(orderColumn).OrderDesc(idColumn).Scan(list)
 	}
 	return
 }
 
 // handleHotList 提取热门列表查询逻辑
-func (s *sApiSite) handleHotList(ctx context.Context, m *gdb.Model, hotList interface{}) (err error) {
-	err = m.Order("views desc, id desc").Limit(5).Scan(hotList)
-	return
+func handleHotList(m *gdb.Model, viewsColumn, idColumn string, hotList interface{}) error {
+	return m.Clone().OrderDesc(viewsColumn).OrderDesc(idColumn).Limit(5).Scan(hotList)
 }
 
-// handlePrevNext 提取上一篇/下一篇查询逻辑
-func (s *sApiSite) handlePrevNext(ctx context.Context, m *gdb.Model, channelId int64, currentId int64, prev interface{}, next interface{}) {
-	_ = m.Clone().Where("status", "normal").Where("channel_id", channelId).Where("id <", currentId).Order("id desc").Scan(prev)
-	_ = m.Clone().Where("status", "normal").Where("channel_id", channelId).Where("id >", currentId).Order("id asc").Scan(next)
+// findEnabledChannel resolves a path or navigation scope without reading single-page HTML.
+func findEnabledChannel(ctx context.Context, value string) (channel *webin.ChannelMetadata, err error) {
+	cols := dao.WebChannel.Columns()
+	m := dao.WebChannel.Ctx(ctx).FieldsEx(cols.Content).Where(cols.Status, consts.StatusEnabled)
+	if gstr.IsNumeric(value) {
+		m = m.Where(cols.Id, value)
+	} else {
+		m = m.Where(cols.Diyname, value)
+	}
+	if err = m.Scan(&channel); err != nil {
+		return nil, err
+	}
+	formatChannelUrl(channel)
+	return channel, nil
+}
+
+// contentNavigation tries the requested list scope first, then the path channel.
+// It checks the anchor with the same SQL predicate used for both the list and its neighbors.
+func contentNavigation(ctx context.Context, m *gdb.Model, path *webin.ChannelMetadata, listChannel string, channelColumn, secondaryColumn, idColumn string, id uint) (*gdb.Model, *webin.ChannelMetadata, error) {
+	var requested *webin.ChannelMetadata
+	if value := strings.TrimSpace(listChannel); value != "" && value != path.Diyname && value != gconv.String(path.Id) {
+		var err error
+		requested, err = findEnabledChannel(ctx, value)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	for _, channel := range []*webin.ChannelMetadata{requested, path} {
+		if channel == nil || channel.Model != path.Model || channel.Type == consts.WebChannelTypePage {
+			continue
+		}
+		ids, err := getChannelIds(ctx, channel.Id)
+		if err != nil {
+			return nil, nil, err
+		}
+		scope := filterContentByChannelIds(m.Clone(), channelColumn, secondaryColumn, ids)
+		matches, err := scope.Clone().Exist(idColumn, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if matches {
+			return scope, channel, nil
+		}
+	}
+	return nil, nil, nil
+}
+
+// neighborCondition matches rows on either side of the anchor in MySQL's descending order.
+func neighborCondition(timeColumn, idColumn string, date *gvar.Var, id uint, previous bool) (string, []interface{}) {
+	if date == nil || date.IsNil() {
+		if previous {
+			return fmt.Sprintf("(%s IS NOT NULL OR (%s IS NULL AND %s > ?))", timeColumn, timeColumn, idColumn), []interface{}{id}
+		}
+		return fmt.Sprintf("(%s IS NULL AND %s < ?)", timeColumn, idColumn), []interface{}{id}
+	}
+	if previous {
+		return fmt.Sprintf("(%s > ? OR (%s = ? AND %s > ?))", timeColumn, timeColumn, idColumn), []interface{}{date.Uint64(), date.Uint64(), id}
+	}
+	return fmt.Sprintf("(%s < ? OR (%s = ? AND %s < ?) OR %s IS NULL)", timeColumn, timeColumn, idColumn, timeColumn), []interface{}{date.Uint64(), date.Uint64(), id}
+}
+
+func handlePrevNext(m *gdb.Model, timeColumn, idColumn string, date *gvar.Var, id uint, prev, next interface{}) error {
+	condition, args := neighborCondition(timeColumn, idColumn, date, id, true)
+	if err := m.Clone().Where(condition, args...).OrderAsc(timeColumn).OrderAsc(idColumn).Limit(1).Scan(prev); err != nil {
+		return err
+	}
+	condition, args = neighborCondition(timeColumn, idColumn, date, id, false)
+	return m.Clone().Where(condition, args...).OrderDesc(timeColumn).OrderDesc(idColumn).Limit(1).Scan(next)
 }
 
 // Channel 获取前台栏目列表与详情
@@ -567,29 +656,17 @@ func (s *sApiSite) Channel(ctx context.Context, in sitein.ChannelInp) (res *site
 
 	// 如果传入了特定栏目ID或自定义名称，则获取该栏目信息及其关联模型的数据列表
 	if in.Channel != "" {
-		mChannel := dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("status", 1)
-		// 如果全为数字，优先视为ID查询，否则视为自定义名称(diyname)查询
-		if gstr.IsNumeric(in.Channel) {
-			mChannel = mChannel.Where("id", in.Channel)
-		} else {
-			mChannel = mChannel.Where("diyname", in.Channel)
-		}
-		err = mChannel.Scan(&res.Channel)
+		res.Channel, err = findEnabledChannel(ctx, in.Channel)
 		if err != nil {
 			return nil, err
 		}
 
 		// 若该栏目存在，根据它的模型(`model`)查询对应的列表
 		if res.Channel != nil {
-			formatChannelUrl(res.Channel)
-
 			res.Breadcrumb = getBreadcrumb(ctx, res.Channel)
 			res.RelatedList = getRelatedChannels(ctx, res.Channel.Pid)
 			if in.Page <= 0 {
 				in.Page = 1
-			}
-			if in.Limit <= 0 {
-				in.Limit = 10
 			}
 			res.Page = in.Page
 
@@ -612,70 +689,49 @@ func (s *sApiSite) Channel(ctx context.Context, in sitein.ChannelInp) (res *site
 				return res, nil
 			}
 
-			channelIds, channelMap := getChannelIdsAndMap(ctx, res.Channel)
-
+			defaultLimit := consts.WebChannelDefaultPageSize
+			if res.Channel.Type == consts.WebChannelTypeList && res.Channel.ListPageSize > 0 && res.Channel.ListPageSize <= consts.WebChannelMaxPageSize {
+				defaultLimit = res.Channel.ListPageSize
+			}
+			if res.Channel.Model != "article" && res.Channel.Model != "products" {
+				res.Page, res.Limit = contentPage(in.Page, in.Limit, defaultLimit, 0)
+				return res, nil
+			}
+			res.Channel.ListOrder = consts.WebChannelOrderCreate
+			channelIds, scopeErr := getChannelIds(ctx, res.Channel.Id)
+			if scopeErr != nil {
+				return nil, gerror.Wrap(scopeErr, "读取子栏目失败")
+			}
 			if res.Channel.Model == "article" {
-				m := filterContentByChannelIds(
-					dao.WebArticle.Ctx(ctx).Where("status", 1),
-					dao.WebArticle.Columns().ChannelId,
-					dao.WebArticle.Columns().ChannelIds,
-					channelIds,
-				)
-				var list []*entity.WebArticle
-				var lst interface{} = &list
-				res.Total, err = s.handleList(ctx, m, in, lst)
-				if list == nil {
-					list = make([]*entity.WebArticle, 0)
+				cols := dao.WebArticle.Columns()
+				m := filterContentByChannelIds(dao.WebArticle.Ctx(ctx).Where(cols.Status, consts.StatusEnabled), cols.ChannelId, cols.ChannelIds, channelIds)
+				list := make([]*entity.WebArticle, 0)
+				if res.Total, res.Page, res.Limit, err = handleList(m, in.Page, in.Limit, defaultLimit, cols.CreateTime, cols.Id, &list); err != nil {
+					return nil, gerror.Wrap(err, "读取栏目文章失败")
 				}
+				hotList := make([]*entity.WebArticle, 0)
+				if err = handleHotList(m, cols.Views, cols.Id, &hotList); err != nil {
+					return nil, gerror.Wrap(err, "读取热门文章失败")
+				}
+				channelMap := getContentChannelMap(ctx, append(getArticleChannelIds(list), getArticleChannelIds(hotList)...))
 				formatArticles(list, channelMap, res.Channel)
-				res.List = list
-
-				// 获取热门文章 (根据 views 排序)
-				mHot := filterContentByChannelIds(
-					dao.WebArticle.Ctx(ctx).Where("status", 1),
-					dao.WebArticle.Columns().ChannelId,
-					dao.WebArticle.Columns().ChannelIds,
-					channelIds,
-				)
-				var hotList []*entity.WebArticle
-				var hotLst interface{} = &hotList
-				err = s.handleHotList(ctx, mHot, hotLst)
-				if hotList == nil {
-					hotList = make([]*entity.WebArticle, 0)
-				}
 				formatArticles(hotList, channelMap, res.Channel)
-				res.HotList = hotList
-			} else if res.Channel.Model == "products" {
-				m := filterContentByChannelIds(
-					dao.ShopProduct.Ctx(ctx).Where("status", 1),
-					dao.ShopProduct.Columns().ChannelId,
-					dao.ShopProduct.Columns().ChannelIds,
-					channelIds,
-				)
-				var list []*entity.ShopProduct
-				var lst interface{} = &list
-				res.Total, err = s.handleList(ctx, m, in, lst)
-				if list == nil {
-					list = make([]*entity.ShopProduct, 0)
+				res.List, res.HotList = list, hotList
+			} else {
+				cols := dao.ShopProduct.Columns()
+				m := filterContentByChannelIds(dao.ShopProduct.Ctx(ctx).Where(cols.Status, consts.StatusEnabled), cols.ChannelId, cols.ChannelIds, channelIds)
+				list := make([]*entity.ShopProduct, 0)
+				if res.Total, res.Page, res.Limit, err = handleList(m, in.Page, in.Limit, defaultLimit, cols.CreateTime, cols.Id, &list); err != nil {
+					return nil, gerror.Wrap(err, "读取栏目产品失败")
 				}
+				hotList := make([]*entity.ShopProduct, 0)
+				if err = handleHotList(m, cols.Views, cols.Id, &hotList); err != nil {
+					return nil, gerror.Wrap(err, "读取热门产品失败")
+				}
+				channelMap := getContentChannelMap(ctx, append(getProductChannelIds(list), getProductChannelIds(hotList)...))
 				formatProducts(list, channelMap, res.Channel)
-				res.List = list
-
-				// 获取热门产品 (根据 views 排序)
-				mHot := filterContentByChannelIds(
-					dao.ShopProduct.Ctx(ctx).Where("status", 1),
-					dao.ShopProduct.Columns().ChannelId,
-					dao.ShopProduct.Columns().ChannelIds,
-					channelIds,
-				)
-				var hotList []*entity.ShopProduct
-				var hotLst interface{} = &hotList
-				err = s.handleHotList(ctx, mHot, hotLst)
-				if hotList == nil {
-					hotList = make([]*entity.ShopProduct, 0)
-				}
 				formatProducts(hotList, channelMap, res.Channel)
-				res.HotList = hotList
+				res.List, res.HotList = list, hotList
 			}
 		}
 	} else {
@@ -705,114 +761,110 @@ func (s *sApiSite) Content(ctx context.Context, in sitein.ContentInp) (res *site
 		return nil, gerror.New("所属栏目不能为空")
 	}
 
-	// 先获取栏目信息
-	mChannel := dao.WebChannel.Ctx(ctx).FieldsEx(dao.WebChannel.Columns().Content).Where("status", 1)
-	if gstr.IsNumeric(in.Channel) {
-		mChannel = mChannel.Where("id", in.Channel)
-	} else {
-		mChannel = mChannel.Where("diyname", in.Channel)
-	}
-	err = mChannel.Scan(&res.Channel)
+	res.Channel, err = findEnabledChannel(ctx, in.Channel)
 	if err != nil {
-		return nil, err
+		return nil, gerror.Wrap(err, "获取所属栏目失败")
 	}
 	if res.Channel == nil {
 		return nil, gerror.New("所属栏目不存在或已禁用")
 	}
-	formatChannelUrl(res.Channel)
-
 	res.Breadcrumb = getBreadcrumb(ctx, res.Channel)
 
-	if res.Channel.Model == "article" {
-		var article *entity.WebArticle
-		err = dao.WebArticle.Ctx(ctx).Where("id", in.Id).Where("status", 1).Scan(&article)
+	switch res.Channel.Model {
+	case "article":
+		cols := dao.WebArticle.Columns()
+		m := dao.WebArticle.Ctx(ctx).Where(cols.Status, consts.StatusEnabled)
+		row, err := m.Clone().Where(cols.Id, in.Id).One()
+		if err != nil {
+			return nil, gerror.Wrap(err, "读取文章失败")
+		}
+		if row.IsEmpty() {
+			return nil, gerror.New("内容不存在或已下架")
+		}
+		var item entity.WebArticle
+		if err = row.Struct(&item); err != nil {
+			return nil, gerror.Wrap(err, "读取文章失败")
+		}
+		res.Author, err = s.loadArticleAuthor(ctx, &item)
 		if err != nil {
 			return nil, err
 		}
-		if article != nil {
-			formatArticle(article, nil, res.Channel)
-			author, err := s.loadArticleAuthor(ctx, article)
-			if err != nil {
-				return nil, err
-			}
-			res.Content = article
-			res.Author = author
+		formatArticle(&item, getContentChannelMap(ctx, []uint{item.ChannelId}), res.Channel)
+		res.Content = &item
 
-			var prevItem *entity.WebArticle
-			var nextItem *entity.WebArticle
-			s.handlePrevNext(ctx, dao.WebArticle.Ctx(ctx), int64(res.Channel.Id), int64(in.Id), &prevItem, &nextItem)
-			if prevItem != nil {
-				formatArticle(prevItem, nil, res.Channel)
-				res.Prev = prevItem
-			}
-			if nextItem != nil {
-				formatArticle(nextItem, nil, res.Channel)
-				res.Next = nextItem
-			}
-
-			// 每次访问增加一次浏览量
-			dao.WebArticle.Ctx(ctx).Where("id", article.Id).Increment("views", 1)
-		} else {
-			return nil, gerror.New("内容不存在或已下架")
+		scope, scopeChannel, err := contentNavigation(ctx, m, res.Channel, in.ListChannel, cols.ChannelId, cols.ChannelIds, cols.Id, item.Id)
+		if err != nil {
+			return nil, gerror.Wrap(err, "校验文章翻篇栏目失败")
 		}
-
-		res.RelatedList = getRelatedChannels(ctx, res.Channel.Pid)
-
-		// 获取热门内容
-		mHot := dao.WebArticle.Ctx(ctx).Where("status", 1).Where("channel_id", res.Channel.Id)
-		var hotList []*entity.WebArticle
-		var hotLst interface{} = &hotList
-		_ = s.handleHotList(ctx, mHot, hotLst)
-		if hotList == nil {
-			hotList = make([]*entity.WebArticle, 0)
+		if scopeChannel != nil {
+			res.ListChannel = scopeChannel.Diyname
+			var prev, next *entity.WebArticle
+			if err = handlePrevNext(scope, cols.CreateTime, cols.Id, row[cols.CreateTime], item.Id, &prev, &next); err != nil {
+				return nil, gerror.Wrap(err, "读取相邻文章失败")
+			}
+			neighbors := make([]*entity.WebArticle, 0, 2)
+			if prev != nil {
+				neighbors = append(neighbors, prev)
+				res.Prev = prev
+			}
+			if next != nil {
+				neighbors = append(neighbors, next)
+				res.Next = next
+			}
+			formatArticles(neighbors, getContentChannelMap(ctx, getArticleChannelIds(neighbors)), scopeChannel)
 		}
+		_, _ = m.Clone().Where(cols.Id, item.Id).Increment(cols.Views, 1)
+		hotList := make([]*entity.WebArticle, 0)
+		_ = handleHotList(m.Where(cols.ChannelId, res.Channel.Id), cols.Views, cols.Id, &hotList)
 		formatArticles(hotList, nil, res.Channel)
 		res.HotList = hotList
-
-	} else if res.Channel.Model == "products" {
-		var product *entity.ShopProduct
-		err = dao.ShopProduct.Ctx(ctx).Where("id", in.Id).Where("status", 1).Scan(&product)
+	case "products":
+		cols := dao.ShopProduct.Columns()
+		m := dao.ShopProduct.Ctx(ctx).Where(cols.Status, consts.StatusEnabled)
+		row, err := m.Clone().Where(cols.Id, in.Id).One()
 		if err != nil {
-			return nil, err
+			return nil, gerror.Wrap(err, "读取产品失败")
 		}
-		if product != nil {
-			formatProduct(product, nil, res.Channel)
-			res.Content = product
-
-			var prevItem *entity.ShopProduct
-			var nextItem *entity.ShopProduct
-			s.handlePrevNext(ctx, dao.ShopProduct.Ctx(ctx), int64(res.Channel.Id), int64(in.Id), &prevItem, &nextItem)
-			if prevItem != nil {
-				formatProduct(prevItem, nil, res.Channel)
-				res.Prev = prevItem
-			}
-			if nextItem != nil {
-				formatProduct(nextItem, nil, res.Channel)
-				res.Next = nextItem
-			}
-
-			// 每次访问增加一次浏览量
-			dao.ShopProduct.Ctx(ctx).Where("id", product.Id).Increment("views", 1)
-		} else {
+		if row.IsEmpty() {
 			return nil, gerror.New("内容不存在或已下架")
 		}
-
-		res.RelatedList = getRelatedChannels(ctx, res.Channel.Pid)
-
-		// 获取热门内容
-		mHot := dao.ShopProduct.Ctx(ctx).Where("status", 1).Where("channel_id", res.Channel.Id)
-		var hotList []*entity.ShopProduct
-		var hotLst interface{} = &hotList
-		_ = s.handleHotList(ctx, mHot, hotLst)
-		if hotList == nil {
-			hotList = make([]*entity.ShopProduct, 0)
+		var item entity.ShopProduct
+		if err = row.Struct(&item); err != nil {
+			return nil, gerror.Wrap(err, "读取产品失败")
 		}
+		formatProduct(&item, getContentChannelMap(ctx, []uint{item.ChannelId}), res.Channel)
+		res.Content = &item
+
+		scope, scopeChannel, err := contentNavigation(ctx, m, res.Channel, in.ListChannel, cols.ChannelId, cols.ChannelIds, cols.Id, item.Id)
+		if err != nil {
+			return nil, gerror.Wrap(err, "校验产品翻篇栏目失败")
+		}
+		if scopeChannel != nil {
+			res.ListChannel = scopeChannel.Diyname
+			var prev, next *entity.ShopProduct
+			if err = handlePrevNext(scope, cols.CreateTime, cols.Id, row[cols.CreateTime], item.Id, &prev, &next); err != nil {
+				return nil, gerror.Wrap(err, "读取相邻产品失败")
+			}
+			neighbors := make([]*entity.ShopProduct, 0, 2)
+			if prev != nil {
+				neighbors = append(neighbors, prev)
+				res.Prev = prev
+			}
+			if next != nil {
+				neighbors = append(neighbors, next)
+				res.Next = next
+			}
+			formatProducts(neighbors, getContentChannelMap(ctx, getProductChannelIds(neighbors)), scopeChannel)
+		}
+		_, _ = m.Clone().Where(cols.Id, item.Id).Increment(cols.Views, 1)
+		hotList := make([]*entity.ShopProduct, 0)
+		_ = handleHotList(m.Where(cols.ChannelId, res.Channel.Id), cols.Views, cols.Id, &hotList)
 		formatProducts(hotList, nil, res.Channel)
 		res.HotList = hotList
-
-	} else {
+	default:
 		return nil, gerror.New("当前栏目不支持获取详情")
 	}
+	res.RelatedList = getRelatedChannels(ctx, res.Channel.Pid)
 
 	return res, nil
 }
@@ -837,67 +889,29 @@ func (s *sApiSite) Search(ctx context.Context, in sitein.SearchInp) (res *sitein
 		searchType = "article"
 	}
 
-	page := in.Page
-	if page <= 0 {
-		page = 1
-	}
-	limit := in.Limit
-	if limit <= 0 {
-		limit = 16
-	}
-
-	res = &sitein.SearchModel{
-		Page:  page,
-		Limit: limit,
-	}
-
+	const defaultSearchLimit = 16
+	res = new(sitein.SearchModel)
 	likeKeywords := "%" + keywords + "%"
 
 	if searchType == "products" {
-		m := dao.ShopProduct.Ctx(ctx).Where("status", 1).Where("(title LIKE ? OR description LIKE ?)", likeKeywords, likeKeywords)
-		totalCount, countErr := m.Count()
-		if countErr != nil {
-			return nil, countErr
+		cols := dao.ShopProduct.Columns()
+		m := dao.ShopProduct.Ctx(ctx).Where(cols.Status, consts.StatusEnabled).
+			Where(fmt.Sprintf("(%s LIKE ? OR %s LIKE ?)", cols.Title, cols.Description), likeKeywords, likeKeywords)
+		list := make([]*entity.ShopProduct, 0)
+		if res.Total, res.Page, res.Limit, err = handleList(m, in.Page, in.Limit, defaultSearchLimit, cols.CreateTime, cols.Id, &list); err != nil {
+			return nil, gerror.Wrap(err, "搜索产品失败")
 		}
-		res.Total = totalCount
-
-		var list []*entity.ShopProduct
-		if totalCount > 0 {
-			err = m.Page(page, limit).Order("weigh desc, id desc").Scan(&list)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if list == nil {
-			list = make([]*entity.ShopProduct, 0)
-		}
-
-		if len(list) > 0 {
-			formatProducts(list, getContentChannelMap(ctx, getProductChannelIds(list)), nil)
-		}
+		formatProducts(list, getContentChannelMap(ctx, getProductChannelIds(list)), nil)
 		res.List = list
-	} else if searchType == "article" {
-		m := dao.WebArticle.Ctx(ctx).Where("status", 1).Where("(title LIKE ? OR description LIKE ?)", likeKeywords, likeKeywords)
-		totalCount, countErr := m.Count()
-		if countErr != nil {
-			return nil, countErr
+	} else {
+		cols := dao.WebArticle.Columns()
+		m := dao.WebArticle.Ctx(ctx).Where(cols.Status, consts.StatusEnabled).
+			Where(fmt.Sprintf("(%s LIKE ? OR %s LIKE ?)", cols.Title, cols.Description), likeKeywords, likeKeywords)
+		list := make([]*entity.WebArticle, 0)
+		if res.Total, res.Page, res.Limit, err = handleList(m, in.Page, in.Limit, defaultSearchLimit, cols.CreateTime, cols.Id, &list); err != nil {
+			return nil, gerror.Wrap(err, "搜索文章失败")
 		}
-		res.Total = totalCount
-
-		var list []*entity.WebArticle
-		if totalCount > 0 {
-			err = m.Page(page, limit).Order("weigh desc, id desc").Scan(&list)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if list == nil {
-			list = make([]*entity.WebArticle, 0)
-		}
-
-		if len(list) > 0 {
-			formatArticles(list, getContentChannelMap(ctx, getArticleChannelIds(list)), nil)
-		}
+		formatArticles(list, getContentChannelMap(ctx, getArticleChannelIds(list)), nil)
 		res.List = list
 	}
 

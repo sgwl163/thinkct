@@ -22,7 +22,7 @@ type MqProducer interface {
 }
 
 type MqConsumer interface {
-	ListenReceiveMsgDo(topic string, receiveDo func(mqMsg MqMsg)) (err error)
+	ListenReceiveMsgDo(topic string, receiveDo func(mqMsg MqMsg) error) (err error)
 }
 
 const (
@@ -38,7 +38,15 @@ type Config struct {
 	Redis     RedisConf
 	Rocketmq  RocketmqConf
 	Kafka     KafkaConf
+	Rabbitmq  RabbitmqConf
 	Disk      *disk.Config
+	Pgsql     *PgsqlConf `json:"pgsql"`
+}
+
+// PgsqlConf PostgreSQL 队列。单进程消费，语义与磁盘队列一致。
+type PgsqlConf struct {
+	Retry         int `json:"retry"`
+	RetryInterval int `json:"retryInterval"`
 }
 
 type RedisConf struct {
@@ -61,6 +69,12 @@ type KafkaConf struct {
 	MultiConsumer bool     `json:"multiConsumer"`
 }
 
+type RabbitmqConf struct {
+	Address  string `json:"address"`
+	Exchange string `json:"exchange"`
+	Prefetch int    `json:"prefetch"`
+}
+
 type MqMsg struct {
 	RunType   int       `json:"run_type"`
 	Topic     string    `json:"topic"`
@@ -69,6 +83,8 @@ type MqMsg struct {
 	Partition int32     `json:"partition"`
 	Timestamp time.Time `json:"timestamp"`
 	Body      []byte    `json:"body"`
+	Retry     int       `json:"retry,omitempty"`
+	ExecuteAt time.Time `json:"execute_at,omitempty"`
 }
 
 var (
@@ -125,6 +141,12 @@ func NewProducer(groupName string) (mqClient MqProducer, err error) {
 			GroupID: groupName,
 			Version: config.Kafka.Version,
 		})
+	case "rabbitmq":
+		if config.Rabbitmq.Address == "" {
+			err = gerror.New("queue.rabbitmq.address is empty.")
+			return
+		}
+		mqClient, err = RegisterRabbitMqProducer(groupName)
 	case "redis":
 		if _, err = g.Redis().Do(ctx, "ping"); err == nil {
 			mqClient = RegisterRedisMqProducer(RedisOption{
@@ -135,6 +157,8 @@ func NewProducer(groupName string) (mqClient MqProducer, err error) {
 	case "disk":
 		config.Disk.GroupName = groupName
 		mqClient, err = RegisterDiskMqProducer(config.Disk)
+	case "pgsql":
+		mqClient, err = RegisterPgsqlMqProducer(config.Pgsql)
 	default:
 		err = gerror.New("queue driver is not support")
 	}
@@ -190,6 +214,12 @@ func NewConsumer(groupName string) (mqClient MqConsumer, err error) {
 			Version:  config.Kafka.Version,
 			ClientId: clientId,
 		})
+	case "rabbitmq":
+		if config.Rabbitmq.Address == "" {
+			err = gerror.New("queue.rabbitmq.address is empty.")
+			return
+		}
+		mqClient, err = RegisterRabbitMqConsumer(groupName)
 	case "redis":
 		if _, err = g.Redis().Do(ctx, "ping"); err == nil {
 			mqClient = RegisterRedisMqConsumer(RedisOption{
@@ -199,6 +229,8 @@ func NewConsumer(groupName string) (mqClient MqConsumer, err error) {
 	case "disk":
 		config.Disk.GroupName = groupName
 		mqClient, err = RegisterDiskMqConsumer(config.Disk)
+	case "pgsql":
+		mqClient, err = RegisterPgsqlMqConsumer(config.Pgsql)
 	default:
 		err = gerror.New("queue driver is not support")
 	}

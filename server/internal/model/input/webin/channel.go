@@ -35,6 +35,8 @@ type ChannelUpdateFields struct {
 	Keywords         string `json:"keywords"         dc:"关键词"`
 	Description      string `json:"description"      dc:"描述"`
 	AllowVisitGroups string `json:"allowVisitGroups" dc:"访问策略:all=全部,user=仅会员"`
+	ListPageSize     int    `json:"listPageSize" orm:"list_page_size" dc:"栏目列表每页条数"`
+	ListOrder        string `json:"listOrder" orm:"list_order" dc:"栏目列表默认排序"`
 	Weigh            int    `json:"weigh"            dc:"权重"`
 	Status           int    `json:"status"           dc:"状态:0=禁用,1=启用"`
 	UpdateTime       int64  `json:"updateTime"       dc:"修改时间"`
@@ -57,6 +59,8 @@ type ChannelInsertFields struct {
 	Keywords         string `json:"keywords"         dc:"关键词"`
 	Description      string `json:"description"      dc:"描述"`
 	AllowVisitGroups string `json:"allowVisitGroups" dc:"访问策略:all=全部,user=仅会员"`
+	ListPageSize     int    `json:"listPageSize" orm:"list_page_size" dc:"栏目列表每页条数"`
+	ListOrder        string `json:"listOrder" orm:"list_order" dc:"栏目列表默认排序"`
 	Weigh            int    `json:"weigh"            dc:"权重"`
 	Status           int    `json:"status"           dc:"状态:0=禁用,1=启用"`
 	UpdateTime       int64  `json:"updateTime"       dc:"修改时间"`
@@ -117,6 +121,14 @@ func (in *ChannelEditInp) Filter(ctx context.Context) (err error) {
 	default:
 		return gerror.New("频道类型不正确")
 	}
+	isList := in.Type == consts.WebChannelTypeList
+	if !isList || in.ListPageSize == 0 {
+		in.ListPageSize = consts.WebChannelDefaultPageSize
+	}
+	if in.ListPageSize < 1 || in.ListPageSize > consts.WebChannelMaxPageSize {
+		return gerror.New("每页显示条数必须在 1–100 之间")
+	}
+	in.ListOrder = consts.WebChannelOrderCreate
 	// 跳转链接、跳转方式和访问策略为可选项
 	// SEO信息可选，长度与频道表字段保持一致。
 	if err := g.Validator().Rules("max-length:255").Data(in.Seotitle).Messages("SEO标题长度不能超过255个字符").Run(ctx); err != nil {
@@ -197,6 +209,8 @@ type ChannelListModel struct {
 	Keywords         string `json:"keywords"         dc:"关键词"`
 	Description      string `json:"description"      dc:"描述"`
 	AllowVisitGroups string `json:"allowVisitGroups" dc:"访问策略:all=全部,user=仅会员"`
+	ListPageSize     int    `json:"listPageSize" orm:"list_page_size" dc:"栏目列表每页条数"`
+	ListOrder        string `json:"listOrder" orm:"list_order" dc:"栏目列表默认排序"`
 	Weigh            int    `json:"weigh"            dc:"权重"`
 	Status           int    `json:"status"           dc:"状态:0=禁用,1=启用"`
 	UpdateTime       int64  `json:"updateTime"       dc:"修改时间"`
@@ -218,6 +232,8 @@ type ChannelExportModel struct {
 	Keywords         string `json:"keywords"         dc:"关键词"`
 	Description      string `json:"description"      dc:"描述"`
 	AllowVisitGroups string `json:"allowVisitGroups" dc:"访问策略:all=全部,user=仅会员"`
+	ListPageSize     int    `json:"listPageSize" orm:"list_page_size" dc:"栏目列表每页条数"`
+	ListOrder        string `json:"listOrder" orm:"list_order" dc:"栏目列表默认排序"`
 	Weigh            int    `json:"weigh"            dc:"权重"`
 	Status           int    `json:"status"           dc:"状态:0=禁用,1=启用"`
 	UpdateTime       int64  `json:"updateTime"       dc:"修改时间"`

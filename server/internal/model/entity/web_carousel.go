@@ -13,6 +13,7 @@ type WebCarousel struct {
 	Id          int64       `json:"id"          orm:"id"           description:"轮播ID"`
 	Title       string      `json:"title"       orm:"title"        description:"标题"`
 	Description string      `json:"description" orm:"description"  description:"描述"`
+	ShowTitle   string      `json:"showTitle"   orm:"show_title"   description:""`
 	CtaText     string      `json:"ctaText"     orm:"cta_text"     description:"按钮文字"`
 	CtaLink     string      `json:"ctaLink"     orm:"cta_link"     description:"按钮链接"`
 	Color       string      `json:"color"       orm:"color"        description:"配色主题"`

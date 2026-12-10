@@ -119,7 +119,7 @@ func (s *sWebWebCarousel) Edit(ctx context.Context, in *webin.WebCarouselEditInp
 		// 新增
 		if _, err = s.Model(ctx, &handler.Option{FilterAuth: false}).
 			Fields(webin.WebCarouselInsertFields{}).
-			Data(in).OmitEmptyData().Insert(); err != nil {
+			Data(in).Insert(); err != nil {
 			err = gerror.Wrap(err, "新增站点轮播失败，请稍后重试！")
 		}
 		return

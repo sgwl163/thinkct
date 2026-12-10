@@ -166,6 +166,7 @@ type TopicListModel struct {
 	CategoryId      int64       `json:"categoryId"      dc:"板块ID"`
 	UserId          int64       `json:"userId"          dc:"发布用户ID"`
 	Title           string      `json:"title"           dc:"主题标题"`
+	Images          string      `json:"images"          dc:"主题图片，英文逗号分隔"`
 	Status          string      `json:"status"          dc:"状态:normal,pending,rejected,hidden,closed"`
 	IsTop           int         `json:"isTop"           dc:"是否置顶:0否,1是"`
 	IsEssence       int         `json:"isEssence"       dc:"是否精华:0否,1是"`

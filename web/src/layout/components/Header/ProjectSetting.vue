@@ -84,6 +84,19 @@
             </n-tooltip>
             <n-badge dot color="#19be6b" v-show="settingStore.navMode === 'horizontal-mix'" />
           </div>
+          <div class="drawer-setting-item-style">
+            <n-tooltip placement="top">
+              <template #trigger>
+                <img
+                  src="~@/assets/images/nav-double-column.svg"
+                  @click="togNavMode('double-column')"
+                  alt="双栏菜单模式"
+                />
+              </template>
+              <span>双栏菜单模式</span>
+            </n-tooltip>
+            <n-badge dot color="#19be6b" v-show="settingStore.navMode === 'double-column'" />
+          </div>
         </div>
 
         <n-divider title-placement="center">导航栏风格</n-divider>
@@ -133,24 +146,19 @@
         </div>
         <n-divider title-placement="center">界面功能</n-divider>
 
-        <div class="drawer-setting-item">
-          <div class="drawer-setting-item-title"> 分割菜单 </div>
+        <div class="drawer-setting-item" v-if="settingStore.navMode === 'horizontal-mix'">
+          <div class="drawer-setting-item-title" id="project-setting-mix-menu-label">
+            一级菜单显示在顶部
+          </div>
           <div class="drawer-setting-item-action">
-            <n-tooltip :disabled="settingStore.navMode === 'horizontal-mix'" placement="left">
-              <template #trigger>
-                <span>
-                  <n-switch
-                    :disabled="settingStore.navMode !== 'horizontal-mix'"
-                    v-model:value="settingStore.menuSetting.mixMenu"
-                  />
-                </span>
-              </template>
-              仅顶部菜单混合模式支持分割菜单
-            </n-tooltip>
+            <n-switch
+              v-model:value="settingStore.menuSetting.mixMenu"
+              aria-labelledby="project-setting-mix-menu-label"
+            />
           </div>
         </div>
 
-        <div class="drawer-setting-item">
+        <div class="drawer-setting-item" v-if="settingStore.navMode !== 'double-column'">
           <div class="drawer-setting-item-title"> 固定顶栏 </div>
           <div class="drawer-setting-item-action">
             <n-switch v-model:value="settingStore.headerSetting.fixed" />
@@ -298,7 +306,7 @@
   }
 
   function togNavMode(mode: string) {
-    settingStore.$patch({ navMode: mode, menuSetting: { mixMenu: false } });
+    settingStore.setNavMode(mode);
     togNavTheme(settingStore.navTheme);
   }
 

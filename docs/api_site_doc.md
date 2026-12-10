@@ -305,9 +305,9 @@
       - `go run hack/exec_web_carousel_schema.go -generate`：仅针对 `hg_web_carousel` 调用 `gf gen dao` 生成 dao/entity/do（读取 `hack/config.yaml`），需与 `-apply` 分开执行，不能同时使用。
     - 初始数据：来自 `next_thinkct/components/templates/vcdon/home/Carousel.tsx` 原静态 `slides`，共 3 条（ID 1~3，`sort` 1~3，均为启用），字段值保持原样。
   - 前端使用（vcdon 主题）：首页复用现有的服务端 `/api/site/home` 请求读取 `data.carousels`，不额外发请求、不额外加缓存；非数组时按空处理。0 条时不渲染轮播区域，1 条时静态展示（不显示进度条与播放控制、不自动切换），多条时每 5 秒自动切换。
-- **`productsChannels`**: 取 `web_channel` 表中 ID 包含在 `productsChannelIds` 参数中的分类记录（支持别名），按 `weigh` 与 `id` 排序返回。并包含子频道的关联产品列表数据输出到 `list` 节点中（限制 `productsLimit` 条）。
-- **`casesChannels`**: 根据 `casesChannelIds` 查询对应的栏目详情，并循环关联查询其下及子频道带有图片的经典案例文章列表，按 `weigh` 与 `id` 倒序排列（限制 `casesLimit` 条）。
-- **`newsChannels`**: 根据 `newsChannelIds` 查询对应的栏目详情，并循环关联查询其下及子频道的最新新闻列表，按发布时间 `publish_time` 与 `id` 倒序排列（限制 `newsLimit` 条）。
+- **`productsChannels`**: 取 `web_channel` 表中 ID 包含在 `productsChannelIds` 参数中的分类记录（支持别名），栏目按 `weigh DESC, id ASC` 返回。每个栏目的 `list` 包含该栏目及启用子栏目的产品，按 `create_time DESC, id DESC` 排序（限制 `productsLimit` 条）。
+- **`casesChannels`**: 根据 `casesChannelIds` 查询对应的栏目详情，并循环关联查询其下及子频道带有图片的经典案例文章列表，内容按 `create_time DESC, id DESC` 排序（限制 `casesLimit` 条）。
+- **`newsChannels`**: 根据 `newsChannelIds` 查询对应的栏目详情，并循环关联查询其下及子频道的最新新闻列表，内容按 `create_time DESC, id DESC` 排序（限制 `newsLimit` 条）。
 - **`links`**: 友情链接列表，取自 `hg_web_links` 表中状态为启用（`status='enable'`）的记录，按权重 `weigh desc, id asc` 排序输出。字段包含：`id`、`title`、`link`、`target`（跳转目标 `_blank`/`_self`）、`logo`、`weigh` 等。
 
 
@@ -316,13 +316,15 @@
 - **请求方式**: `GET`
 - **请求参数**:
   - `channel` (string): 栏目ID或自定义名称(diyname) (可选，传空则只返回栏目导航列表；**若传入栏目ID或自定义名称，则会同时返回该栏目的基本信息及其关联模型的列表数据**)
-  - `page` (int): 当前页码 (可选，传入栏目ID时生效，默认 1)
-  - `pageSize` (int): 每页数量 (可选，传入栏目ID时生效，默认 10)
-- **说明**: 
-  1. 若不传 `channel`：返回状态为启用的前台所有栏目数据列表（按排序正序、ID升序排列），统一放在 `list` 节点，可用于渲染前台的导航栏。
-  2. 若传入指定的栏目 `channel`，后端会根据该栏目的 `model` 字段自动判断类型（如 `"article"` 或 `"products"`），在返回体中的 `list` 节点输出对应的文章或产品分页数据，同时在 `channel` 节点输出当前访问的栏目详情。
-  3. **支持递归包含子频道数据**：当传入指定栏目时，系统会自动递归获取该栏目下的所有子栏目（多级），在查询列表（`list`）、总数（`totalCount`）以及热门列表（`hotList`）时，会将当前栏目及其所有子栏目 ID 集合通过 `channel_id IN (...)` 聚合查询；同时列表项的 `url` 字段会自动根据内容实际所属的子栏目别名生成正确的链接（形如 `/{sub_diyname}/detail/{id}`）。
-  4. `breadcrumb` 为从根栏目（顶级栏目）到当前访问栏目的层级数组，便于前端直接渲染面包屑导航路径。
+  - `page` (int): 内容列表页码，默认 1。
+  - `limit` (int): 每页条数，上限 100。省略或传入非正值时，列表类型优先使用有效的 `channel.listPageSize`（1–100），否则默认 12。
+- **说明**:
+  1. 省略 `channel` 时，`list` 返回启用的栏目，按 `weigh DESC, id ASC` 排序。此模式不对栏目导航分页。
+  2. 文章和产品列表包含当前栏目及其可达的启用子栏目。内容须为启用状态，且主栏目 `channel_id` 或副栏目 `channel_ids` 至少有一项属于这个范围。
+  3. 内容列表按 `create_time DESC, id DESC` 排序。`total` 为分页前的匹配条数，`limit` 为实际每页条数，`page` 为实际页码。大于最后一页的请求返回最后一页，空结果返回 `page: 1`、`total: 0` 和 `list: []`。
+  4. `hotList` 沿用栏目筛选，按 `views DESC, id DESC` 最多返回五条。`breadcrumb` 从根栏目到当前访问栏目。
+  5. 内容有已配置的 `url` 时予以保留，否则优先使用可用的主栏目别名生成 `/{diyname}/{id}`，找不到主栏目别名时使用当前栏目。前端从聚合栏目生成卡片链接时，可追加 `listChannel` 以保留翻篇范围。
+  6. `listOrder` 的存储值为 `create_time`。已有 `list_order` 列的 MySQL/MariaDB 库使用 `server/storage/data/generate/web_channel_list_order_upgrade.sql` 更新列默认值及存量记录。尚未添加 `list_page_size` 和 `list_order` 的库使用 `server/storage/data/generate/web_channel_list_settings.sql`。
 - **响应体示例**:
   ```json
   {
@@ -360,10 +362,8 @@
       ],
       "list": [ ...这里输出栏目列表，或者指定频道时的文章/产品数据... ],
       "page": 1,
-      "pageSize": 10,
-      "pagination": false,
-      "pageCount": 1,
-      "totalCount": 4,
+      "limit": 12,
+      "total": 4,
       "relatedList": [ ...同级相关分类列表... ],
        "hotList": [ ...热门文章/产品列表... ]
     }
@@ -375,16 +375,14 @@
 - **请求方式**: `GET`
 - **请求参数**:
   - `id` (int): 内容ID (必填)
-  - `channel` (string): 栏目ID或自定义名称(diyname) (必填)
+  - `channel` (string): 详情路径中的栏目 ID 或别名 `diyname`（必填）。
+  - `listChannel` (string): 可选，指定翻篇范围的栏目 ID 或别名 `diyname`。
 - **说明**:
-  1. 通过传入的 `channel` 自动判断内容的类型（`article` 还是 `products`），并根据 `id` 获取对应的内容详情。
-  2. 接口会自动让被访问内容的浏览量 (`views`) + 1。
-  3. 响应中包含内容主体 `content`，同时也会关联返回其所属的栏目详情 `channel`。文章和产品的 `url` 字段格式为 `/{diyname}/detail/{内容ID}`。
-  4. 当内容为文章时，响应中的 `author` 返回作者公开资料，包括 `id`、`username`、`nickname`、`avatar`、`motto`、`isAdmin`、`articleCount`、`viewCount` 和 `followerCount`。`followerCount` 当前固定为 `0`，等待关注功能启用后提供实际统计。产品内容的 `author` 为 `null`。
-  5. `breadcrumb` 为从根栏目（顶级栏目）到当前访问栏目的层级数组，便于前端直接渲染面包屑导航路径。
-  6. 响应中包含 `prev` (上一篇) 和 `next` (下一篇) 数据。
-  7. 响应中包含 `relatedList` (同级分类) 和 `hotList` (热门内容) 列表。
-  8. 如果栏目不存在/已禁用，或者内容不存在/被下架，接口会直接返回报错。
+  1. 详情按 `channel` 的模型和 `id` 读取启用内容。`channel`、`breadcrumb`、`relatedList` 和 `hotList` 仍按路径栏目返回。路径栏目不存在、已禁用或模型不支持详情时返回错误，内容不存在或下架时也返回错误。
+  2. `listChannel` 仅影响 `prev` 和 `next` 查询。指定栏目必须启用、不是单页、模型相同，并且当前内容须属于该栏目列表的主、副栏目范围。省略或校验不通过时，尝试路径栏目。两个范围均不匹配时，详情仍可返回，`prev`、`next` 均为 `null`，响应省略 `listChannel`。
+  3. `prev` 是 `create_time DESC, id DESC` 列表中紧邻的上方内容，`next` 是紧邻的下方内容。首条的 `prev` 和末条的 `next` 为 `null`。采用与栏目列表相同的启用状态及主、副栏目匹配。MySQL 将 `NULL` 创建时间排在末尾，创建时间为 `0` 时作为数值参与排序。
+  4. 响应中的 `listChannel` 是生效的栏目别名，路径栏目生效时也返回。`content.url`、`prev.url`、`next.url` 保留已配置的 URL，否则优先使用可用的主栏目别名生成 `/{diyname}/{id}`。缺少可用的主栏目别名时，详情用路径栏目，翻篇项用生效栏目。接口不向 URL 添加 `listChannel`，前端生成翻篇链接时应追加响应中的别名，即使原详情链接没有该参数。
+  5. 阅读详情会增加内容的 `views`。文章的 `author` 包含 `id`、`username`、`nickname`、`avatar`、`motto`、`isAdmin`、`articleCount`、`viewCount` 和 `followerCount`。`followerCount` 当前固定为 `0`。产品或缺少作者时 `author` 为 `null`。
 - **响应体示例**:
   ```json
   {
@@ -396,7 +394,7 @@
         "title": "这是一篇文章",
         "content": "<p>文章的富文本内容...</p>",
         "views": 100,
-        "url": "/news/detail/1"
+        "url": "/news/1"
       },
       "author": {
         "id": 1,
@@ -428,8 +426,9 @@
           "url": "/news"
         }
       ],
-      "prev": { ...上一篇信息... },
-      "next": { ...下一篇信息... },
+      "listChannel": "news",
+      "prev": null,
+      "next": { "id": 12, "title": "较早创建的文章", "url": "/company-news/12" },
       "relatedList": [ ...同级分类... ],
       "hotList": [ ...热门内容... ]
     }
@@ -441,12 +440,12 @@
 ### 2.5 全站内容搜索 (`/api/site/search`)
 
 - **请求方式**: `GET`
-- **说明**: 根据关键词全站搜索产品或文章，默认搜索产品（`type=products`）。支持分页，并自动补全关联频道的详情页 `url` 和封面图。
+- **说明**: 根据关键词全站搜索产品或文章，默认搜索产品（`type=products`）。按 `create_time DESC, id DESC` 排序，并自动补全关联频道的详情页 `url` 和封面图。`total` 为分页前的匹配条数，`limit` 为实际每页条数，`page` 为实际页码。越界请求返回最后一页，空结果返回 `page: 1`、`total: 0` 和 `list: []`。
 - **请求参数 (Query)**:
   - `keywords` (string, 必须): 搜索关键词，为空时接口返回错误提示 `请输入搜索关键词`
-  - `type` (string, 可选): 搜索模型，支持 `products`（产品，默认）或 `article`（文章）
+  - `type` (string, 可选): 搜索模型，支持 `products`（产品，默认）或 `article`（文章）。`news` 和 `cases` 都按 `article` 处理
   - `page` (int, 可选): 页码，默认为 1
-  - `pageSize` (int, 可选): 每页条数，默认为 16
+  - `limit` (int, 可选): 每页条数，上限 100。省略或传入非正值时默认 16
 - **响应示例**:
   ```json
   {
@@ -460,16 +459,14 @@
           "title": "UPS电源",
           "description": "高品质UPS电源产品介绍...",
           "image": "https://...",
-          "url": "/santak-ups/detail/139",
+          "url": "/santak-ups/139",
           "weigh": 100,
           "status": 1
         }
       ],
       "page": 1,
-      "pageSize": 16,
-      "pagination": true,
-      "pageCount": 7,
-      "totalCount": 109
+      "limit": 16,
+      "total": 109
     }
   }
   ```

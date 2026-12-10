@@ -15,6 +15,7 @@ type WebCarousel struct {
 	Id          any         // 轮播ID
 	Title       any         // 标题
 	Description any         // 描述
+	ShowTitle   any         //
 	CtaText     any         // 按钮文字
 	CtaLink     any         // 按钮链接
 	Color       any         // 配色主题

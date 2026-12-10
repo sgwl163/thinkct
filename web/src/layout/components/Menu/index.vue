@@ -70,22 +70,25 @@
       });
 
       const getSelectedKeys = computed(() => {
-        let location = props.location;
-        return location === 'left' || (location === 'header' && unref(navMode) === 'horizontal')
+        return props.location !== 'header' || unref(navMode) === 'horizontal'
           ? unref(selectedKeys)
           : unref(headerMenuSelectKey);
       });
 
-      // 监听分割菜单
-      watch(
-        () => settingStore.menuSetting.mixMenu,
-        () => {
-          updateMenu();
-          if (props.collapsed) {
-            emit('update:collapsed', !props.collapsed);
-          }
-        }
+      const useSplitMenu = computed(
+        () =>
+          props.location !== 'drawer' &&
+          unref(navMode) === 'horizontal-mix' &&
+          settingStore.menuSetting.mixMenu
       );
+
+      // 监听分割菜单
+      watch(useSplitMenu, () => {
+        updateMenu();
+        if (props.collapsed) {
+          emit('update:collapsed', !props.collapsed);
+        }
+      });
 
       // 监听菜单收缩状态
       // watch(
@@ -107,13 +110,15 @@
       );
 
       function updateMenu() {
-        if (!settingStore.menuSetting.mixMenu) {
+        const mixMenu = unref(useSplitMenu);
+        if (!mixMenu) {
           menus.value = generatorMenu(asyncRouteStore.getMenus);
         } else {
           //混合菜单
-          const firstRouteName: string = (currentRoute.matched[0].name as string) || '';
+          const rootRoute = currentRoute.matched[0];
+          const firstRouteName = (rootRoute?.name as string) || '';
           menus.value = generatorMenuMix(asyncRouteStore.getMenus, firstRouteName, props.location);
-          const activeMenu: string = currentRoute?.matched[0].meta?.activeMenu as string;
+          const activeMenu = rootRoute?.meta.activeMenu as string;
           headerMenuSelectKey.value = (activeMenu ? activeMenu : firstRouteName) || '';
         }
       }

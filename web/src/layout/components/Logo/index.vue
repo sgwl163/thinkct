@@ -1,7 +1,7 @@
 <template>
   <div class="logo">
     <img src="~@/assets/images/logo.png" alt="" :class="{ 'mr-2': !collapsed }" />
-    <h2 v-show="!collapsed" class="title">{{ projectName }}</h2>
+    <!-- <h2 v-show="!collapsed" class="title">{{ projectName }}</h2> -->
   </div>
 </template>
 
@@ -37,8 +37,8 @@
 
     img {
       width: auto;
-      height: 30px;
-      border-radius: 20px;
+      height: 50px;
+      border-radius: 2px;
     }
 
     .title {
