@@ -139,7 +139,7 @@ func TestCurdTemplateRenderPrefixesAndPermissions(t *testing.T) {
 			}}
 
 			columns := regressionColumns()
-			options := `{"autoOps":["genMenuPermissions"],"headOps":["add","export","status"],"columnOps":["edit","del","view","check","notFilterAuth"],"menu":{"icon":"test","pid":0,"sort":1},"tree":{"titleColumn":"name","styleType":2},"presetStep":{"formGridCols":2}}`
+			options := `{"autoOps":["genMenuPermissions"],"headOps":["add","export"],"columnOps":["edit","status","del","view","check","notFilterAuth"],"menu":{"icon":"test","pid":0,"sort":1},"tree":{"titleColumn":"name","styleType":2},"presetStep":{"formGridCols":2}}`
 			in := &CurdPreviewInput{
 				In: &sysin.GenCodesPreviewInp{SysGenCodes: entity.SysGenCodes{
 					GenType:       tt.genType,
@@ -238,7 +238,7 @@ func regressionColumns() []*sysin.GenCodesColumnListModel {
 		{GenCodesColumn: model.GenCodesColumn{Name: "level", GoName: "Level", TsName: "level", GoType: "int", TsType: "number", DataType: "int", SqlType: "int", IsList: true}},
 		{GenCodesColumn: model.GenCodesColumn{Name: "tree", GoName: "Tree", TsName: "tree", GoType: "string", TsType: "string", DataType: "varchar", SqlType: "varchar(255)", IsList: true}},
 		{GenCodesColumn: model.GenCodesColumn{Name: "enabled", GoName: "Enabled", TsName: "enabled", GoType: "int", TsType: "number", DataType: "tinyint", SqlType: "tinyint", FormMode: FormModeSwitch, IsList: true, IsEdit: true}},
-			{GenCodesColumn: model.GenCodesColumn{Name: "status", GoName: "Status", TsName: "status", GoType: "int", TsType: "number", DataType: "tinyint", SqlType: "tinyint", IsList: true, IsEdit: true}}
+		{GenCodesColumn: model.GenCodesColumn{Name: "status", GoName: "Status", TsName: "status", GoType: "int", TsType: "number", DataType: "tinyint", SqlType: "tinyint", IsList: true, IsEdit: true}},
 		{GenCodesColumn: model.GenCodesColumn{Name: "sort", GoName: "Sort", TsName: "sort", GoType: "int", TsType: "number", DataType: "int", SqlType: "int", IsList: true}},
 	}
 }

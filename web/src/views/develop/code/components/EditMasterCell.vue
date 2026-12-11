@@ -61,27 +61,37 @@
       </BasicTable>
     </n-spin>
   </n-card>
-  <Move ref="moveRef" v-model:columns="dataSource" />
+  <Move ref="moveRef" :columns="dataSource" />
 </template>
 
 <script lang="ts" setup>
-  import { computed, h, onMounted, ref } from 'vue';
+  import { computed, h, onBeforeUnmount, ref, watch } from 'vue';
   import { BasicTable } from '@/components/Table';
   import {
-    formatColumns,
     formGridColsOptions,
     formGridSpanOptions,
-    genInfoObj,
+    mergeColumns,
+    newState,
     selectListObj,
-  } from '@/views/develop/code/components/model';
+  } from './model';
   import { ColumnList } from '@/api/develop/code';
-  import { NInputNumber, NSpace, NButton, NCheckbox, NInput, NSelect, NCascader } from 'naive-ui';
+  import {
+    NInputNumber,
+    NSpace,
+    NButton,
+    NCheckbox,
+    NInput,
+    NSelect,
+    NCascader,
+    useMessage,
+  } from 'naive-ui';
   import { HelpCircleOutline, Reload, Sync, MoveOutline } from '@vicons/ionicons5';
   import { cloneDeep } from 'lodash-es';
   import { renderIcon, renderTooltip } from '@/utils';
   import Move from './Move.vue';
 
   const emit = defineEmits(['update:value']);
+  const message = useMessage();
 
   interface Props {
     value?: any;
@@ -89,8 +99,8 @@
   }
 
   const props = withDefaults(defineProps<Props>(), {
-    value: genInfoObj,
-    selectList: selectListObj,
+    value: () => newState(null),
+    selectList: () => selectListObj,
   });
 
   const formValue = computed({
@@ -103,7 +113,27 @@
   });
 
   const show = ref(false);
-  const dataSource = ref([]);
+  const dataSource = computed(() => {
+    const columns = formValue.value.masterColumns;
+    return Array.isArray(columns) ? columns : [];
+  });
+  const columnContext = computed(() => ({
+    form: formValue.value,
+    id: formValue.value.id,
+    dbName: formValue.value.dbName,
+    table: formValue.value.tableName,
+  }));
+  let requestVersion = 0;
+  onBeforeUnmount(() => requestVersion++);
+
+  watch(
+    columnContext,
+    () => {
+      show.value = false;
+      if (!dataSource.value.length) void reloadColumns();
+    },
+    { immediate: true }
+  );
   const moveRef = ref();
   const columnCollapse = ref(true);
   const columnsCollapseData = computed(() => {
@@ -248,7 +278,7 @@
             render(row) {
               const disabled = isEditDisabled(row);
               const checkbox = h(NCheckbox, {
-                defaultChecked: row.isEdit,
+                checked: row.isEdit,
                 disabled: disabled,
                 onUpdateChecked: function (e) {
                   row.isEdit = e;
@@ -267,7 +297,7 @@
             align: 'center',
             render(row) {
               return h(NCheckbox, {
-                defaultChecked: row.required,
+                checked: row.required,
                 disabled: row.name === 'id',
                 onUpdateChecked: function (e) {
                   row.required = e;
@@ -282,7 +312,7 @@
             align: 'center',
             render(row) {
               return h(NCheckbox, {
-                defaultChecked: row.unique,
+                checked: row.unique,
                 disabled: row.name === 'id',
                 onUpdateChecked: function (e) {
                   row.unique = e;
@@ -401,7 +431,7 @@
             align: 'center',
             render(row) {
               return h(NCheckbox, {
-                defaultChecked: row.isList,
+                checked: row.isList,
                 onUpdateChecked: function (e) {
                   row.isList = e;
                 },
@@ -415,7 +445,7 @@
             align: 'center',
             render(row) {
               return h(NCheckbox, {
-                defaultChecked: row.isExport,
+                checked: row.isExport,
                 onUpdateChecked: function (e) {
                   row.isExport = e;
                 },
@@ -429,7 +459,7 @@
             align: 'center',
             render(row) {
               return h(NCheckbox, {
-                defaultChecked: row.isQuery,
+                checked: row.isQuery,
                 onUpdateChecked: function (e) {
                   row.isQuery = e;
                 },
@@ -504,54 +534,34 @@
   });
 
   // 同步字段
-  function syncColumns() {
-    show.value = true;
-    dataSource.value = [];
-
-    const params = {
-      name: formValue.value.dbName,
-      table: formValue.value.tableName,
-    };
-
-    ColumnList(params)
-      .then((res) => {
-        const columns = formatColumns(res);
-        for (let i = 0; i < columns.length; i++) {
-          // 相同字段名称和类型，保留原字段属性
-          const index = formValue.value.masterColumns.findIndex(
-            (item) => item.name == columns[i].name && item.dataType == columns[i].dataType
-          );
-          if (index !== -1) {
-            columns[i] = formValue.value.masterColumns[index];
-          }
-        }
-
-        formValue.value.masterColumns = columns;
-        dataSource.value = formValue.value.masterColumns;
-      })
-      .finally(() => {
-        show.value = false;
-      });
+  async function syncColumns() {
+    await loadColumns(false);
   }
 
   // 重载字段属性
-  function reloadColumns() {
+  async function reloadColumns() {
+    await loadColumns(true);
+  }
+
+  async function loadColumns(reset: boolean) {
+    const context = columnContext.value;
+    if (!context.dbName || !context.table) return;
+    const version = ++requestVersion;
+    const isCurrent = () => version === requestVersion && context === columnContext.value;
     show.value = true;
-    dataSource.value = [];
-
-    const params = {
-      name: formValue.value.dbName,
-      table: formValue.value.tableName,
-    };
-
-    ColumnList(params)
-      .then((res) => {
-        formValue.value.masterColumns = formatColumns(res);
-        dataSource.value = formValue.value.masterColumns;
-      })
-      .finally(() => {
-        show.value = false;
-      });
+    try {
+      const result = await ColumnList(
+        { name: context.dbName, table: context.table },
+        { isShowErrorMessage: false }
+      );
+      if (isCurrent()) {
+        context.form.masterColumns = mergeColumns(result, reset ? [] : dataSource.value);
+      }
+    } catch (error: any) {
+      if (isCurrent()) message.error(`字段加载失败：${error?.message || '服务暂时不可用'}`);
+    } finally {
+      if (isCurrent()) show.value = false;
+    }
   }
 
   function getFormModeOptions(type: string) {
@@ -590,13 +600,9 @@
     if (cols > 4) {
       cols = 4;
     }
-    for (let i = 0; i < formValue.value.masterColumns.length; i++) {
-      if (!formValue.value.masterColumns[i].formGridSpan) {
-        formValue.value.masterColumns[i].formGridSpan = 1;
-      }
-      if (formValue.value.masterColumns[i].formGridSpan > cols) {
-        formValue.value.masterColumns[i].formGridSpan = cols;
-      }
+    for (const column of dataSource.value) {
+      if (!column.formGridSpan) column.formGridSpan = 1;
+      if (column.formGridSpan > cols) column.formGridSpan = cols;
     }
     return formGridSpanOptions.slice(0, Math.min(cols, formGridSpanOptions.length));
   }
@@ -628,18 +634,6 @@
   function handleMove() {
     moveRef.value.openModal();
   }
-
-  onMounted(() => {
-    if (formValue.value.masterColumns.length === 0) {
-      reloadColumns();
-    } else {
-      show.value = true;
-      setTimeout(function () {
-        dataSource.value = formValue.value.masterColumns;
-        show.value = false;
-      }, 100);
-    }
-  });
 </script>
 
 <style lang="less" scoped>

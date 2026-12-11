@@ -40,12 +40,15 @@ export function View(params, options?: RequestOptions) {
   );
 }
 
-export function Edit(params) {
-  return http.request({
-    url: '/genCodes/edit',
-    method: 'POST',
-    params,
-  });
+export function Edit(params, options?: RequestOptions) {
+  return http.request(
+    {
+      url: '/genCodes/edit',
+      method: 'POST',
+      params,
+    },
+    options
+  );
 }
 
 export function Status(params) {
@@ -67,20 +70,19 @@ export function ColumnSelect(params, options?: RequestOptions) {
   return http.request({ url: '/genCodes/columnSelect', method: 'get', params }, options);
 }
 
-export function ColumnList(params) {
-  return http.request({
-    url: '/genCodes/columnList',
-    method: 'get',
-    params,
-  });
+export function ColumnList(params, options?: RequestOptions) {
+  return http.request({ url: '/genCodes/columnList', method: 'get', params }, options);
 }
 
-export function Preview(params) {
-  return http.request({
-    url: '/genCodes/preview',
-    method: 'post',
-    params,
-  });
+export function Preview(params, options?: RequestOptions) {
+  return http.request(
+    {
+      url: '/genCodes/preview',
+      method: 'post',
+      params,
+    },
+    options
+  );
 }
 
 export function Build(params) {

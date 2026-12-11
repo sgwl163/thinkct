@@ -2,11 +2,9 @@
   <div>
     <n-alert v-if="loadError" type="warning" class="mb-2">
       {{ loadError }}
-      <template #action>
-        <n-button size="small" :loading="bodyShow" @click="initialize">重新加载</n-button>
-      </template>
+      <n-button class="ml-2" size="small" @click="reloadOptions">重新加载</n-button>
     </n-alert>
-    <n-spin :show="bodyShow" description="请稍候...">
+    <div>
       <n-card
         :bordered="true"
         title="基本设置"
@@ -42,7 +40,6 @@
                   placeholder="请选择"
                   :options="selectList.db"
                   v-model:value="formValue.dbName"
-                  @update:value="handleDbUpdateValue"
                 />
               </n-form-item>
             </n-col>
@@ -302,7 +299,7 @@
             >关联表数量建议在三个以下</n-alert
           >
           <div class="mt-4"></div>
-          <n-row :gutter="6" v-for="(join, index) in formValue.options.join" :key="index">
+          <n-row v-for="join in joins" :key="join.uuid" :gutter="6">
             <n-col :span="6" style="min-width: 200px">
               <n-form-item label="关联表" path="join.linkTable">
                 <n-select
@@ -311,8 +308,8 @@
                   :loading="tablesLoading"
                   placeholder="请选择"
                   :options="linkTablesOption"
-                  v-model:value="join.linkTable"
-                  @update:value="handleLinkTableUpdateValue(join)"
+                  :value="join.linkTable"
+                  @update:value="(value, option) => handleLinkTableUpdateValue(join, value, option)"
                   :disabled="formValue.dbName === ''"
                 />
               </n-form-item>
@@ -348,11 +345,14 @@
                 <n-select
                   filterable
                   tag
-                  :loading="linkColumnsLoading"
+                  :loading="linkColumns[join.uuid]?.loading"
                   placeholder="请选择"
-                  :options="linkColumnsOption[join.uuid]"
+                  :options="linkColumns[join.uuid]?.options ?? []"
                   v-model:value="join.field"
                 />
+                <template v-if="linkColumns[join.uuid]?.error" #feedback>
+                  {{ linkColumns[join.uuid].error }}
+                </template>
               </n-form-item>
             </n-col>
 
@@ -372,7 +372,7 @@
             <n-col :span="2" style="min-width: 50px">
               <n-space>
                 <n-form-item label="操作" path="title">
-                  <n-button @click="delJoin(join, index)" size="small" strong secondary type="error"
+                  <n-button @click="delJoin(join)" size="small" strong secondary type="error"
                     >移除</n-button
                   >
                 </n-form-item>
@@ -381,7 +381,7 @@
           </n-row>
         </n-form>
       </n-card>
-    </n-spin>
+    </div>
 
     <MenuModal ref="menuModalRef" @reload-table="loadMenuTreeOption" />
     <SetFuncDict
@@ -393,48 +393,47 @@
 </template>
 
 <script lang="ts" setup>
-  import { onMounted, onBeforeUnmount, ref, computed, watch } from 'vue';
-  import { FormInst, useMessage } from 'naive-ui';
-  import { newState, selectListObj } from './model';
+  import { onBeforeUnmount, reactive, ref, computed, watch } from 'vue';
+  import type { FormInst, SelectOption } from 'naive-ui';
+  import { newState, selectListObj, type joinAttr } from './model';
   import { TableSelect, ColumnSelect } from '@/api/develop/code';
   import { getRandomString } from '@/utils/charset';
   import IconSelector from '@/components/IconSelector/index.vue';
   import { QuestionCircleOutlined } from '@vicons/antd';
   import { getMenuList } from '@/api/system/menu';
-  import { cloneDeep } from 'lodash-es';
   import { isLetterBegin } from '@/utils/is';
   import MenuModal from '@/views/permission/menu/menuModal.vue';
   import SetFuncDict from './SetFuncDict.vue';
 
-  const message = useMessage();
-  const loadError = ref('');
-  let disposed = false;
-  let loadVersion = 0;
-  let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  let finishDelay: (() => void) | undefined;
   const quietRequest = { isShowErrorMessage: false };
+  const maxLinkRequests = 3;
   const formRef = ref<FormInst | null>(null);
-  const bodyShow = ref(true);
-  const tablesLoading = ref(false);
-  const columnsLoading = ref(false);
-  const linkColumnsLoading = ref(false);
-  const tablesOption = ref<any>([]); // 数据库表选项
-  const columnsOption = ref<any>([]); // 主表字段选项
-  const linkTablesOption = ref<any>([]); // 关联表选项
-  const linkColumnsOption = ref<any>([]); // 关联表字段选项
   const menuModalRef = ref();
   const setFuncDictRef = ref();
 
-  const optionMenuTree = ref([
-    {
-      id: 0,
-      key: 0,
-      label: '根目录',
-      pid: 0,
-      title: '根目录',
-      type: 1,
-    },
-  ]);
+  const tablesLoading = ref(false);
+  const columnsLoading = ref(false);
+  const tablesError = ref('');
+  const columnsError = ref('');
+  const menuError = ref('');
+  const tablesOption = ref<SelectOption[]>([]);
+  const columnsOption = ref<SelectOption[]>([]);
+  const linkColumns = reactive<Record<string, LinkColumns>>({});
+  const linkQueue: Array<() => Promise<void>> = [];
+  let activeLinkRequests = 0;
+  let tablesVersion = 0;
+  let columnsVersion = 0;
+  let menuVersion = 0;
+  let disposed = false;
+
+  interface LinkColumns {
+    options: SelectOption[];
+    loading: boolean;
+    error: string;
+  }
+
+  const rootMenu = { id: 0, key: 0, label: '根目录', pid: 0, title: '根目录', type: 1 };
+  const optionMenuTree = ref([rootMenu]);
 
   const emit = defineEmits(['update:value']);
 
@@ -444,12 +443,9 @@
   }
 
   const props = withDefaults(defineProps<Props>(), {
-    value: newState(null),
-    selectList: selectListObj,
+    value: () => newState(null),
+    selectList: () => selectListObj,
   });
-
-  // 分别比较字段值，避免生成结果刷新替换 value 时重复初始化和打开遮罩。
-  watch([() => props.value.id, () => props.value.dbName], () => void initialize());
 
   const formValue = computed({
     get() {
@@ -460,142 +456,206 @@
     },
   });
 
-  onMounted(() => void initialize());
-  onBeforeUnmount(() => {
-    disposed = true;
-    loadVersion++;
-    stopDelay();
+  const dbContext = computed(() => ({
+    form: formValue.value,
+    id: formValue.value.id,
+    dbName: formValue.value.dbName,
+  }));
+  const joins = computed<joinAttr[]>(() => (formValue.value.options?.join ?? []).filter(Boolean));
+  const linkTargets = computed(() =>
+    joins.value.map((join) => ({ join, uuid: join.uuid, table: join.linkTable }))
+  );
+  const linkTablesOption = computed(() => {
+    const selected = new Set(joins.value.map((join) => join.linkTable));
+    return tablesOption.value.map((option) => ({
+      ...option,
+      disabled: option.disabled || selected.has(String(option.value)),
+    }));
+  });
+  const loadError = computed(() => {
+    const error = tablesError.value || columnsError.value || menuError.value;
+    return (
+      error ||
+      (Object.values(linkColumns).some((state) => state.error) ? '部分关联表字段加载失败' : '')
+    );
   });
 
-  function stopDelay() {
-    if (retryTimer !== undefined) clearTimeout(retryTimer);
-    retryTimer = undefined;
-    finishDelay?.();
-    finishDelay = undefined;
-  }
-
-  async function initialize() {
-    if (disposed) return;
-    const version = ++loadVersion;
-    stopDelay();
-    if (props.value.id < 1) {
-      bodyShow.value = false;
-      return;
-    }
-    bodyShow.value = true;
-    loadError.value = '';
-    try {
-      // 新增文件触发后端热重启时短暂失败可恢复；持续失败则释放遮罩并提供重试。
-      for (let attempt = 0; attempt < 5 && !disposed && version === loadVersion; attempt++) {
-        try {
-          await instLoad(version);
-          if (disposed || version !== loadVersion) return;
-          await loadLinkColumnsOption();
-          if (disposed || version !== loadVersion) return;
-          await loadMenuTreeOption();
-          return;
-        } catch (error: any) {
-          if (disposed || version !== loadVersion) return;
-          if (attempt === 4) {
-            loadError.value = `基本信息选项加载失败：${error?.message || '服务暂时不可用'}。请稍后重新加载。`;
-          } else {
-            await new Promise<void>((resolve) => {
-              finishDelay = resolve;
-              retryTimer = setTimeout(resolve, 1500);
-            });
-          }
+  watch(
+    dbContext,
+    () => {
+      tablesOption.value = [];
+      void loadTableOptions();
+    },
+    { immediate: true }
+  );
+  watch(
+    [dbContext, () => formValue.value.tableName],
+    () => {
+      columnsOption.value = [];
+      void loadMainColumns();
+    },
+    { immediate: true }
+  );
+  watch(
+    [dbContext, linkTargets],
+    (current, previousValue) => {
+      const [context, targets] = current;
+      const previousContext = previousValue?.[0];
+      const previousTargets = previousValue?.[1] ?? [];
+      const previous = new Map(previousTargets.map((target) => [target.uuid, target]));
+      for (const target of targets) {
+        const old = previous.get(target.uuid);
+        previous.delete(target.uuid);
+        if (
+          context === previousContext &&
+          old?.join === target.join &&
+          old.table === target.table
+        ) {
+          continue;
         }
+        delete linkColumns[target.uuid];
+        queueLinkColumns(target);
       }
-    } finally {
-      if (version === loadVersion) {
-        bodyShow.value = false;
-      }
-    }
+      for (const uuid of previous.keys()) delete linkColumns[uuid];
+    },
+    { immediate: true }
+  );
+  watch(() => formValue.value.id, loadMenuTreeOption, { immediate: true });
+  onBeforeUnmount(() => {
+    disposed = true;
+    linkQueue.length = 0;
+  });
+
+  function reloadOptions() {
+    void loadTableOptions();
+    void loadMainColumns();
+    void loadMenuTreeOption();
+    for (const target of linkTargets.value) queueLinkColumns(target);
   }
 
-  const loadMenuTreeOption = async () => {
-    const options = await getMenuList(undefined, quietRequest);
-    optionMenuTree.value = [
-      {
-        id: 0,
-        key: 0,
-        label: '根目录',
-        pid: 0,
-        title: '根目录',
-        type: 1,
-      },
-    ];
-    if (disposed) return;
-    optionMenuTree.value = optionMenuTree.value.concat(options.list);
-  };
-
-  const loadSelect = async () => {
-    columnsOption.value = await loadColumnSelect(formValue.value.tableName);
-  };
-
-  async function instLoad(version: number) {
-    columnsLoading.value = true;
-    tablesLoading.value = true;
+  async function loadMenuTreeOption() {
+    const version = ++menuVersion;
+    menuError.value = '';
     try {
-      await loadSelect();
-      if (disposed || version !== loadVersion) return;
-      await loadTableSelect(formValue.value.dbName);
-    } finally {
-      tablesLoading.value = false;
-      columnsLoading.value = false;
-    }
-  }
-
-  async function loadLinkColumnsOption() {
-    if (formValue.value.options.join === undefined) {
-      return;
-    }
-    linkColumnsLoading.value = true;
-    try {
-      for (const join of formValue.value.options.join) {
-        if (disposed) return;
-        linkColumnsOption.value[join.uuid] = await loadColumnSelect(join.linkTable);
+      const options = await getMenuList(undefined, quietRequest);
+      if (!disposed && version === menuVersion) {
+        optionMenuTree.value = [rootMenu, ...(options?.list ?? [])];
       }
-    } finally {
-      linkColumnsLoading.value = false;
-    }
-  }
-
-  // 处理选项更新
-  async function handleDbUpdateValue(value, _option) {
-    tablesLoading.value = true;
-    try {
-      await loadTableSelect(value);
     } catch (error: any) {
-      loadError.value = `数据库表选项加载失败：${error?.message || '请稍后重新加载'}`;
-    } finally {
-      tablesLoading.value = false;
+      if (!disposed && version === menuVersion) {
+        menuError.value = `菜单选项加载失败：${error?.message || '请稍后重新加载'}`;
+      }
     }
   }
 
-  async function loadTableSelect(value) {
-    const options = await TableSelect({ name: value }, quietRequest);
-    tablesOption.value = cloneDeep(options);
-    linkTablesOption.value = cloneDeep(options);
+  async function loadTableOptions() {
+    const context = dbContext.value;
+    const version = ++tablesVersion;
+    const isCurrent = () => !disposed && context === dbContext.value && version === tablesVersion;
+    tablesLoading.value = !!context.dbName;
+    tablesError.value = '';
+    if (!context.dbName) return;
+    try {
+      const options = await TableSelect({ name: context.dbName }, quietRequest);
+      if (isCurrent() && Array.isArray(options) && options.length) tablesOption.value = options;
+    } catch (error: any) {
+      if (isCurrent())
+        tablesError.value = `数据库表选项加载失败：${error?.message || '请稍后重新加载'}`;
+    } finally {
+      if (isCurrent()) tablesLoading.value = false;
+    }
   }
 
-  async function loadColumnSelect(value) {
-    return await ColumnSelect({ name: formValue.value.dbName, table: value }, quietRequest);
+  async function loadMainColumns() {
+    const context = dbContext.value;
+    const table = context.form.tableName;
+    const version = ++columnsVersion;
+    const isCurrent = () =>
+      !disposed &&
+      context === dbContext.value &&
+      table === context.form.tableName &&
+      version === columnsVersion;
+    columnsLoading.value = !!(context.dbName && table);
+    columnsError.value = '';
+    if (!columnsLoading.value) return;
+    try {
+      const options = await loadColumnOptions(context.dbName, table);
+      if (isCurrent()) columnsOption.value = options;
+    } catch (error: any) {
+      if (isCurrent())
+        columnsError.value = `主表字段加载失败：${error?.message || '请稍后重新加载'}`;
+    } finally {
+      if (isCurrent()) columnsLoading.value = false;
+    }
   }
 
-  function handleTableUpdateValue(value, option) {
-    formValue.value.varName = option?.defVarName as string;
-    formValue.value.daoName = option?.daoName as string;
-    formValue.value.tableComment = option?.defTableComment as string;
+  async function loadColumnOptions(dbName: string, table: string): Promise<SelectOption[]> {
+    const options = await ColumnSelect({ name: dbName, table }, quietRequest);
+    if (!Array.isArray(options) || !options.length) throw new Error('未返回字段选项');
+    return options;
+  }
+
+  function queueLinkColumns({
+    join,
+    uuid,
+    table,
+  }: {
+    join: joinAttr;
+    uuid: string;
+    table: string;
+  }) {
+    const context = dbContext.value;
+    if (!uuid || !table || !context.dbName) return;
+    const state = reactive<LinkColumns>({
+      options: linkColumns[uuid]?.options ?? [],
+      loading: true,
+      error: '',
+    });
+    linkColumns[uuid] = state;
+    const isCurrent = () =>
+      !disposed &&
+      context === dbContext.value &&
+      linkColumns[uuid] === state &&
+      join.uuid === uuid &&
+      join.linkTable === table &&
+      joins.value.find((item) => item.uuid === uuid) === join;
+
+    linkQueue.push(async () => {
+      if (!isCurrent()) return;
+      try {
+        const options = await loadColumnOptions(context.dbName, table);
+        if (isCurrent()) state.options = options;
+      } catch (error: any) {
+        if (isCurrent())
+          state.error = `关联表 ${table} 字段加载失败：${error?.message || '请稍后重新加载'}`;
+      } finally {
+        if (isCurrent()) state.loading = false;
+      }
+    });
+    loadQueuedLinks();
+  }
+
+  function loadQueuedLinks() {
+    while (activeLinkRequests < maxLinkRequests && linkQueue.length) {
+      const load = linkQueue.shift()!;
+      activeLinkRequests++;
+      void load().finally(() => {
+        activeLinkRequests--;
+        loadQueuedLinks();
+      });
+    }
+  }
+
+  function handleTableUpdateValue(_value, option) {
+    formValue.value.varName = option?.defVarName ?? '';
+    formValue.value.daoName = option?.daoName ?? '';
+    formValue.value.tableComment = option?.defTableComment ?? '';
   }
 
   function addJoin() {
-    if (formValue.value.options.join === undefined) {
-      formValue.value.options.join = [];
-    }
-    let uuid = getRandomString(16, true);
+    formValue.value.options.join ??= [];
     formValue.value.options.join.push({
-      uuid: uuid,
+      uuid: getRandomString(16, true),
       linkTable: '',
       alias: '',
       linkMode: 1,
@@ -604,35 +664,28 @@
       daoName: '',
       columns: [],
     });
-    linkColumnsOption.value[uuid] = [];
   }
 
-  function delJoin(join, index) {
-    formValue.value.options.join.splice(index, 1);
-    delete linkColumnsOption.value[join.uuid];
-    let i = linkTablesOption.value.findIndex((res) => res.value === join.linkTable);
-    if (i > -1) {
-      linkTablesOption.value[i].disabled = false;
-    }
+  function delJoin(join: joinAttr) {
+    const index = formValue.value.options.join.indexOf(join);
+    if (index >= 0) formValue.value.options.join.splice(index, 1);
   }
 
-  async function handleLinkTableUpdateValue(join) {
-    let i = linkTablesOption.value.findIndex((res) => res.value === join.linkTable);
-    if (i > -1) {
-      join.alias = linkTablesOption.value[i].defAlias;
-      join.daoName = linkTablesOption.value[i].daoName;
-      linkTablesOption.value[i].disabled = true;
-    }
-
-    linkColumnsLoading.value = true;
-    try {
-      linkColumnsOption.value[join.uuid] = await loadColumnSelect(join.linkTable);
-      // 清空更新前的字段
+  function handleLinkTableUpdateValue(
+    join: joinAttr,
+    value: string | null,
+    option: SelectOption | null
+  ) {
+    const table = value ?? '';
+    if (table !== join.linkTable) {
+      delete linkColumns[join.uuid];
       join.field = '';
-    } catch (error: any) {
-      loadError.value = `关联表字段加载失败：${error?.message || '请稍后重新加载'}`;
-    } finally {
-      linkColumnsLoading.value = false;
+      join.columns = [];
+      join.alias = String(option?.defAlias ?? '');
+      join.daoName = String(option?.daoName ?? '');
+      join.linkTable = table;
+    } else {
+      queueLinkColumns({ join, uuid: join.uuid, table });
     }
   }
 

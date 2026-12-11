@@ -8,70 +8,56 @@ package gendao
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/os/gview"
 	"github.com/gogf/gf/v2/text/gstr"
 
 	"hotgo/internal/library/hggen/internal/consts"
-	"hotgo/internal/library/hggen/internal/utility/mlog"
-	"hotgo/internal/library/hggen/internal/utility/utils"
 )
 
-func generateEntity(ctx context.Context, in CGenDaoInternalInput) {
+func generateEntity(ctx context.Context, in CGenDaoInternalInput) error {
 	var dirPathEntity = gfile.Join(in.Path, in.EntityPath)
 	in.genItems.AppendDirPath(dirPathEntity)
-	// Model content.
 	for i, tableName := range in.TableNames {
-		fieldMap, err := in.DB.TableFields(ctx, tableName)
+		newTableName := in.NewTableNames[i]
+		entityFilePath := filepath.FromSlash(gfile.Join(dirPathEntity, gstr.CaseSnake(newTableName)+".go"))
+		structName := formatFieldName(newTableName, FieldNameCaseCamel)
+		structDefinition, appendImports, err := generateStructDefinition(ctx, generateStructDefinitionInput{
+			CGenDaoInternalInput: in,
+			TableName:            tableName,
+			StructName:           structName,
+			FieldMap:             in.tableFields[tableName],
+		})
 		if err != nil {
-			mlog.Fatalf("fetching tables fields failed for table '%s':\n%v", tableName, err)
+			return err
 		}
-
-		var (
-			newTableName                    = in.NewTableNames[i]
-			entityFilePath                  = filepath.FromSlash(gfile.Join(dirPathEntity, gstr.CaseSnake(newTableName)+".go"))
-			structDefinition, appendImports = generateStructDefinition(ctx, generateStructDefinitionInput{
-				CGenDaoInternalInput: in,
-				TableName:            tableName,
-				StructName:           formatFieldName(newTableName, FieldNameCaseCamel),
-				FieldMap:             fieldMap,
-				IsDo:                 false,
-			})
-			entityContent = generateEntityContent(
-				ctx,
-				in,
-				newTableName,
-				formatFieldName(newTableName, FieldNameCaseCamel),
-				structDefinition,
-				appendImports,
-			)
-		)
-		in.genItems.AppendGeneratedFilePath(entityFilePath)
-		err = gfile.PutContents(entityFilePath, strings.TrimSpace(entityContent))
+		entityContent, err := generateEntityContent(ctx, in, newTableName, structName, structDefinition, appendImports)
 		if err != nil {
-			mlog.Fatalf("writing content to '%s' failed: %v", entityFilePath, err)
-		} else {
-			utils.GoFmt(entityFilePath)
-			mlog.Print("generated:", gfile.RealPath(entityFilePath))
+			return err
+		}
+		in.genItems.AppendGeneratedFilePath(entityFilePath)
+		if err := writeGeneratedSource(entityFilePath, entityContent); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 func generateEntityContent(
 	ctx context.Context, in CGenDaoInternalInput, tableName, tableNameCamelCase, structDefine string, appendImports []string,
-) string {
-	var (
-		tplContent = getTemplateFromPathOrDefault(
-			in.TplDaoEntityPath, consts.TemplateGenDaoEntityContent,
-		)
-	)
+) (string, error) {
+	packageImports, err := getImportPartContent(ctx, structDefine, false, appendImports)
+	if err != nil {
+		return "", fmt.Errorf("prepare entity imports for %q: %w", tableName, err)
+	}
+	tplContent := getTemplateFromPathOrDefault(in.TplDaoEntityPath, consts.TemplateGenDaoEntityContent)
 	tplView.ClearAssigns()
 	tplView.Assigns(gview.Params{
 		tplVarTableName:          tableName,
-		tplVarPackageImports:     getImportPartContent(ctx, structDefine, false, appendImports),
+		tplVarPackageImports:     packageImports,
 		tplVarTableNameCamelCase: tableNameCamelCase,
 		tplVarStructDefine:       structDefine,
 		tplVarPackageName:        filepath.Base(in.EntityPath),
@@ -79,7 +65,7 @@ func generateEntityContent(
 	assignDefaultVar(tplView, in)
 	entityContent, err := tplView.ParseContent(ctx, tplContent)
 	if err != nil {
-		mlog.Fatalf("parsing template content failed: %v", err)
+		return "", fmt.Errorf("render entity template for %q: %w", tableName, err)
 	}
-	return entityContent
+	return entityContent, nil
 }

@@ -23,7 +23,7 @@
           <Draggable
             class="draggable-ul"
             animation="300"
-            :list="columns"
+            :list="props.columns"
             group="people"
             itemKey="name"
           >
@@ -47,8 +47,14 @@
   import Draggable from 'vuedraggable';
   import { adaModalWidth } from '@/utils/hotgo';
 
+  interface Props {
+    columns: any[];
+  }
+
+  const props = withDefaults(defineProps<Props>(), {
+    columns: () => [],
+  });
   const showModal = ref(false);
-  const columns = defineModel<[]>('columns');
   const dialogWidth = computed(() => {
     return adaModalWidth(360);
   });

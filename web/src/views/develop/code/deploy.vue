@@ -4,9 +4,9 @@
       <n-card class="proCard">
         <n-alert v-if="buildMessage" type="warning" class="build-message">
           {{ buildMessage }}
-          <template v-if="loadFailed" #action>
-            <n-button size="small" :loading="show" @click="initialize">重新加载</n-button>
-          </template>
+          <n-button v-if="loadFailed" class="ml-2" size="small" :loading="show" @click="initialize">
+            重新加载
+          </n-button>
         </n-alert>
         <n-tabs
           v-if="loaded"
@@ -92,7 +92,7 @@
 </template>
 
 <script lang="ts" setup>
-  import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
+  import { computed, onBeforeUnmount, ref, watch } from 'vue';
   import { useRouter } from 'vue-router';
   import { useDialog, useMessage, useNotification } from 'naive-ui';
   import BaseInfo from './components/BaseInfo.vue';
@@ -109,7 +109,7 @@
   }
   const props = withDefaults(defineProps<Props>(), { genId: 0 });
   const router = useRouter();
-  const genId = Number(router.currentRoute.value.params.id ?? props.genId);
+  const routeGenId = computed(() => Number(router.currentRoute.value.params.id ?? props.genId));
   const show = ref(false);
   const loaded = ref(false);
   const loadFailed = ref(false);
@@ -119,7 +119,7 @@
   const tabsRef = ref();
   const value = ref('基本信息');
   const panels = ref(['基本信息', '主表字段']);
-  const slaveMap = ref<any>([]);
+  const slaveMap = ref<Record<string, string>>({});
   const slavePanels = ref<any>([]);
   const showModal = ref(false);
   const formBtnLoading = ref(false);
@@ -130,31 +130,47 @@
   const buildMessage = ref('');
   let disposed = false;
   let checkingBuild = false;
+  let requestVersion = 0;
+  let previewVersion = 0;
   onBeforeUnmount(() => {
     disposed = true;
+    requestVersion++;
   });
 
-  onMounted(initialize);
+  function isCurrent(id: number, version: number) {
+    return !disposed && id === routeGenId.value && version === requestVersion;
+  }
+
+  watch(routeGenId, initialize, { immediate: true });
 
   async function initialize() {
-    if (show.value || disposed) return;
-    if (genId < 1 && props.genId < 1) {
+    const version = ++requestVersion;
+    ++previewVersion;
+    const id = routeGenId.value;
+    loaded.value = false;
+    showModal.value = false;
+    formBtnLoading.value = false;
+    formBtnPreviewLoading.value = false;
+    checkingBuild = false;
+    loadFailed.value = false;
+    buildMessage.value = '';
+    show.value = Number.isSafeInteger(id) && id > 0;
+    if (!show.value) {
       buildMessage.value = '生成ID不正确，请返回列表重新打开配置。';
       return;
     }
-    show.value = true;
-    loadFailed.value = false;
     try {
-      for (let attempt = 0; attempt < 10 && !disposed; attempt++) {
+      for (let attempt = 0; attempt < 10 && isCurrent(id, version); attempt++) {
         try {
-          await loadSelect();
-          if (disposed) return;
-          await getGenInfo();
-          if (disposed) return;
+          const options = await Selects({}, { isShowErrorMessage: false });
+          if (!isCurrent(id, version)) return;
+          selectList.value = options;
+          await getGenInfo(id, version);
+          if (!isCurrent(id, version)) return;
           loaded.value = true;
           return;
         } catch (error: any) {
-          if (disposed) return;
+          if (!isCurrent(id, version)) return;
           if (attempt === 9) {
             loadFailed.value = true;
             buildMessage.value = `生成配置加载失败：${error?.message || '服务暂时不可用'}。请稍后重新加载，无需再次提交生成。`;
@@ -165,17 +181,17 @@
         }
       }
     } finally {
-      show.value = false;
+      if (isCurrent(id, version)) show.value = false;
     }
   }
 
-  async function getGenInfo() {
-    const result = await View({ id: genId }, { isShowErrorMessage: false });
-    if (disposed) return;
+  async function getGenInfo(id: number, version: number) {
+    const result = await View({ id }, { isShowErrorMessage: false });
+    if (!isCurrent(id, version)) return;
     applyGenInfo(result);
     if (result.building) {
       formBtnLoading.value = true;
-      void waitForBuildResult(true);
+      void waitForBuildResult(true, '', false, id, version);
     }
   }
 
@@ -231,12 +247,11 @@
         handleClose('主表字段');
       }
 
-      if (join !== undefined) {
-        slavePanels.value = [];
-        for (let i = 0; i < join.length; i++) {
-          if (join[i]?.alias) {
-            handleSlaveAdd('关联表[ ' + join[i].alias + ' ]', join[i]);
-          }
+      slavePanels.value = [];
+      slaveMap.value = {};
+      for (const item of Array.isArray(join) ? join : []) {
+        if (item?.uuid && item.alias) {
+          handleSlaveAdd('关联表[ ' + item.alias + ' ]', item);
         }
       }
     },
@@ -273,24 +288,32 @@
     }
   }
 
-  const loadSelect = async () => {
-    selectList.value = await Selects({}, { isShowErrorMessage: false });
-  };
-
-  function preview() {
+  async function preview() {
+    if (formBtnPreviewLoading.value || formBtnLoading.value || !loaded.value) return;
+    const id = routeGenId.value;
+    const version = requestVersion;
+    const previewRequest = ++previewVersion;
+    const form = genInfo.value;
+    const isCurrentPreview = () => isCurrent(id, version) && previewRequest === previewVersion;
     formBtnPreviewLoading.value = true;
-    Preview(genInfo.value)
-      .then((res) => {
-        previewModel.value = res;
-        showModal.value = true;
-      })
-      .finally(() => {
-        formBtnPreviewLoading.value = false;
-      });
+    try {
+      const res = await Preview(form, { isShowErrorMessage: false });
+      if (!isCurrentPreview() || genInfo.value !== form) return;
+      previewModel.value = res;
+      showModal.value = true;
+    } catch (error: any) {
+      if (isCurrentPreview() && genInfo.value === form) {
+        message.error(`预览代码失败：${error?.message || '服务暂时不可用'}`);
+      }
+    } finally {
+      if (isCurrentPreview()) formBtnPreviewLoading.value = false;
+    }
   }
 
   function submitBuild() {
-    if (formBtnLoading.value) return;
+    if (formBtnLoading.value || !loaded.value) return;
+    const id = routeGenId.value;
+    const version = requestVersion;
     dialog.info({
       title: '提示',
       content: '你确定要提交生成吗？',
@@ -298,18 +321,21 @@
       negativeText: '取消',
       onPositiveClick: () => {
         // Naive UI 会等待返回的 Promise；同步返回，让确认框立即关闭。
-        void runBuild();
+        void runBuild(id, version);
       },
     });
   }
 
-  async function runBuild() {
-    if (formBtnLoading.value || disposed) return;
+  async function runBuild(id: number, version: number) {
+    if (formBtnLoading.value || !isCurrent(id, version)) return;
     formBtnLoading.value = true;
+    ++previewVersion;
+    formBtnPreviewLoading.value = false;
     showModal.value = false;
     buildMessage.value = '正在生成代码，请等待完成。使用热编译时服务可能重新加载，请勿重复提交。';
     try {
       const result = await Build(genInfo.value);
+      if (!isCurrent(id, version)) return;
       if (!result || typeof result.code !== 'number') {
         throw new Error('生成响应无效，正在核对后台结果');
       }
@@ -318,46 +344,72 @@
         const detail = result.message || '生成未完成，请查看后台日志';
         message.error(detail);
         try {
-          syncBuildInfo(await View({ id: genId }, { isShowErrorMessage: false }));
+          const info = await View({ id }, { isShowErrorMessage: false });
+          if (isCurrent(id, version)) syncBuildInfo(info);
         } catch {
           // 服务重启时暂时无法刷新详情，仍保留后台已返回的本次生成错误。
         }
-        buildMessage.value = detail;
+        if (isCurrent(id, version)) buildMessage.value = detail;
         return;
       }
       // 详情核对后再提示完成，避免成功响应与后台状态矛盾时误导用户。
-      await waitForBuildResult(false, '', true);
+      await waitForBuildResult(false, '', true, id, version);
     } catch (error: any) {
       // 网络中断不能证明生成失败；服务恢复后查询后台真实状态。
       const detail = error?.message || '生成请求未确认完成';
+      if (!isCurrent(id, version)) return;
       buildMessage.value = detail;
-      await waitForBuildResult(false, detail);
+      await waitForBuildResult(false, detail, false, id, version);
     } finally {
-      if (!checkingBuild) formBtnLoading.value = false;
+      if (isCurrent(id, version) && !checkingBuild) {
+        formBtnLoading.value = false;
+      }
     }
   }
 
   function submitSave() {
+    if (formBtnLoading.value || !loaded.value) return;
+    const id = routeGenId.value;
+    const version = requestVersion;
     dialog.info({
       title: '提示',
       content: '你确定要保存生成配置吗？',
       positiveText: '确定',
       negativeText: '取消',
-      onPositiveClick: () => {
-        Edit(genInfo.value).then(async (_res) => {
-          await getGenInfo();
-          message.success('生成配置已保存');
-        });
-      },
+      onPositiveClick: () => void save(id, version),
     });
   }
 
+  async function save(id: number, version: number) {
+    if (formBtnLoading.value || !isCurrent(id, version)) return;
+    formBtnLoading.value = true;
+    ++previewVersion;
+    formBtnPreviewLoading.value = false;
+    let saved = false;
+    try {
+      await Edit(genInfo.value, { isShowErrorMessage: false });
+      saved = true;
+      if (!isCurrent(id, version)) return;
+      await getGenInfo(id, version);
+      if (isCurrent(id, version)) message.success('生成配置已保存');
+    } catch (error: any) {
+      if (isCurrent(id, version)) {
+        const title = saved ? '生成配置已保存，但详情刷新失败' : '保存生成配置失败';
+        message.error(`${title}：${error?.message || '服务暂时不可用'}`);
+      }
+    } finally {
+      if (isCurrent(id, version) && !checkingBuild) formBtnLoading.value = false;
+    }
+  }
+
   async function waitForBuildResult(
-    observedRunning = false,
-    requestError = '',
-    confirmedSuccess = false
+    observedRunning: boolean,
+    requestError: string,
+    confirmedSuccess: boolean,
+    id: number,
+    version: number
   ) {
-    if (checkingBuild) return;
+    if (checkingBuild || !isCurrent(id, version)) return;
     checkingBuild = true;
     formBtnLoading.value = true;
     // 生成请求已明确成功时只做短时详情同步；未确认的任务仍按生成超时核对。
@@ -367,12 +419,12 @@
       buildMessage.value = '代码已生成，正在等待后端重新加载并同步文件状态，请勿重复提交。';
     }
     try {
-      while (Date.now() < deadline && !disposed) {
+      while (Date.now() < deadline && isCurrent(id, version)) {
         await new Promise((resolve) => window.setTimeout(resolve, 1500));
-        if (disposed) return;
+        if (!isCurrent(id, version)) return;
         try {
-          const result = await View({ id: genId }, { isShowErrorMessage: false });
-          if (disposed) return;
+          const result = await View({ id }, { isShowErrorMessage: false });
+          if (!isCurrent(id, version)) return;
           observedResult = true;
           syncBuildInfo(result);
           if (result.building) {
@@ -406,12 +458,13 @@
           }
           return;
         } catch {
+          if (!isCurrent(id, version)) return;
           buildMessage.value = confirmedSuccess
             ? '代码已生成，后端暂时无法连接，正在等待服务恢复并同步文件状态...'
             : '后端暂时无法连接，正在等待服务恢复并核对生成结果...';
         }
       }
-      if (!disposed) {
+      if (isCurrent(id, version)) {
         if (confirmedSuccess && !observedResult) {
           buildMessage.value =
             '代码已生成，但暂时无法同步详情，请待后端恢复后刷新列表，无需重复提交生成。';
@@ -423,8 +476,10 @@
         }
       }
     } finally {
-      checkingBuild = false;
-      formBtnLoading.value = false;
+      if (isCurrent(id, version)) {
+        checkingBuild = false;
+        formBtnLoading.value = false;
+      }
     }
   }
 

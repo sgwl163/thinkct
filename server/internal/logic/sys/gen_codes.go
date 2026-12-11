@@ -14,6 +14,7 @@ import (
 	"hotgo/internal/dao"
 	"hotgo/internal/library/casbin"
 	"hotgo/internal/library/hggen"
+	"hotgo/internal/library/hggen/views"
 	"hotgo/internal/model"
 	"hotgo/internal/model/entity"
 	"hotgo/internal/model/input/form"
@@ -23,6 +24,7 @@ import (
 	dbutil "hotgo/utility/db"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/encoding/gjson"
@@ -98,6 +100,14 @@ func (s *sSysGenCodes) Delete(ctx context.Context, in *sysin.GenCodesDeleteInp) 
 	if err != nil {
 		return err
 	}
+	// 先取得全部记录锁，再取得数据库行锁。
+	for _, id := range ids {
+		recordLock, err := lockGenerationRecord(id)
+		if err != nil {
+			return err
+		}
+		defer recordLock.Close()
+	}
 	return dao.SysGenCodes.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
 		var records []entity.SysGenCodes
 		mod := dao.SysGenCodes.Ctx(ctx).WhereIn(dao.SysGenCodes.Columns().Id, ids)
@@ -121,7 +131,7 @@ func (s *sSysGenCodes) Delete(ctx context.Context, in *sysin.GenCodesDeleteInp) 
 		}
 		for _, record := range records {
 			row := &sysin.GenCodesViewModel{SysGenCodes: record}
-			if err := s.inspectBuild(ctx, row); err != nil {
+			if err := s.inspectLockedBuild(ctx, row, false); err != nil {
 				return err
 			}
 			if !row.CanDeleteConfig {
@@ -155,13 +165,9 @@ func (s *sSysGenCodes) DeleteBuild(ctx context.Context, in *sysin.GenCodesDelete
 		return nil, gerror.New("代码正在生成，请完成后再删除")
 	}
 	defer lock.Close()
-	recordLock := generationLock(in.Id)
-	locked, err = recordLock.TryLock()
+	recordLock, err := lockGenerationRecord(in.Id)
 	if err != nil {
 		return nil, err
-	}
-	if !locked {
-		return nil, gerror.New("生成配置正在使用，请稍后重试")
 	}
 	defer recordLock.Close()
 	var record entity.SysGenCodes
@@ -175,16 +181,15 @@ func (s *sSysGenCodes) DeleteBuild(ctx context.Context, in *sysin.GenCodesDelete
 	if err != nil {
 		return nil, err
 	}
-	row := &sysin.GenCodesViewModel{SysGenCodes: record}
-	if err = s.inspectLockedBuild(ctx, row); err != nil {
-		return nil, err
-	}
-	if !row.CanCleanBuild && !row.CanConfirmCleanBuild {
-		return nil, gerror.New(row.CleanupMessage)
-	}
 	files, err := inspectBuildArtifacts(record.Id)
 	if err != nil {
-		return nil, err
+		return nil, gerror.Wrap(err, "无法核实产物清单")
+	}
+	if !files.Manifest {
+		return nil, gerror.New("缺少产物归属清单，无法自动清理")
+	}
+	if _, err = dbutil.InspectBuildMenus(ctx, g.DB(), record.Id); err != nil {
+		return nil, gerror.Wrap(err, "菜单归属核对未通过")
 	}
 	if _, err = files.confirmations(in.ConfirmedModifiedFiles); err != nil {
 		return nil, err
@@ -224,22 +229,15 @@ func (s *sSysGenCodes) refreshBuildServices(ctx context.Context, record *entity.
 	return s.generateBuildServices(ctx, record, template, true, manifest)
 }
 
-func (s *sSysGenCodes) getBuildFiles(ctx context.Context, record *entity.SysGenCodes) (paths []string, template model.GenerateAppCrudTemplate, err error) {
-	config, err := service.SysConfig().GetLoadGenerate(ctx)
+func (s *sSysGenCodes) getBuildFiles(ctx context.Context, record *entity.SysGenCodes) (paths []string, err error) {
+	_, selected, err := loadGenerationTemplate(ctx, record)
 	if err != nil {
-		return nil, template, gerror.Wrap(err, "加载生成配置失败")
+		return nil, err
 	}
-	if config == nil || record.GenTemplate < 0 || record.GenTemplate >= len(config.Application.Crud.Templates) {
-		return nil, template, gerror.New("生成模板不存在")
-	}
-	if config.Application.Crud.Templates[record.GenTemplate] == nil {
-		return nil, template, gerror.New("生成模板不存在")
-	}
-
-	template = *config.Application.Crud.Templates[record.GenTemplate]
+	template := *selected
 	if template.IsAddon {
 		if record.AddonName == "" {
-			return nil, template, gerror.New("插件名称不能为空")
+			return nil, gerror.New("插件名称不能为空")
 		}
 		pathsToReplace := []*string{
 			&template.ApiPath,
@@ -284,15 +282,31 @@ func (s *sSysGenCodes) getBuildFiles(ctx context.Context, record *entity.SysGenC
 	// filepath.Abs 无需目录已存在，避免 RealPath 空值将文件错误指向工作目录。
 	for index, path := range paths {
 		if paths[index], err = filepath.Abs(path); err != nil {
-			return nil, template, gerror.Wrap(err, "解析生成文件路径失败")
+			return nil, gerror.Wrap(err, "解析生成文件路径失败")
 		}
 	}
 	return
 }
 
 // Edit 修改/新增
-func (s *sSysGenCodes) Edit(ctx context.Context, in *sysin.GenCodesEditInp) (res *sysin.GenCodesEditModel, err error) {
-	if err = bindAddonMenuParent(ctx, &in.SysGenCodes); err != nil {
+func (s *sSysGenCodes) Edit(ctx context.Context, in *sysin.GenCodesEditInp) (*sysin.GenCodesEditModel, error) {
+	if in.Id > 0 {
+		lock, err := lockGenerationRecord(in.Id)
+		if err != nil {
+			return nil, err
+		}
+		defer lock.Close()
+	}
+	_, template, err := loadGenerationTemplate(ctx, &in.SysGenCodes)
+	if err != nil {
+		return nil, err
+	}
+	return s.saveGenConfig(ctx, in, template)
+}
+
+// saveGenConfig 对已有记录的修改由调用方持有记录锁。
+func (s *sSysGenCodes) saveGenConfig(ctx context.Context, in *sysin.GenCodesEditInp, template *model.GenerateAppCrudTemplate) (res *sysin.GenCodesEditModel, err error) {
+	if err = bindAddonMenuParent(ctx, &in.SysGenCodes, template); err != nil {
 		return nil, err
 	}
 	if in.GenType == 0 {
@@ -304,35 +318,10 @@ func (s *sSysGenCodes) Edit(ctx context.Context, in *sysin.GenCodesEditInp) (res
 		return
 	}
 
-	if in.GenType == consts.GenCodesTypeCurd {
-		var temp *model.GenerateAppCrudTemplate
-		cfg := fmt.Sprintf("hggen.application.crud.templates.%v", in.GenTemplate)
-		if err = g.Cfg().MustGet(ctx, cfg).Scan(&temp); err != nil {
-			return
-		}
-
-		if temp == nil {
-			err = gerror.Newf("选择的模板不存在:%v", cfg)
-			return
-		}
-
-		if temp.IsAddon && in.AddonName == "" {
-			err = gerror.New("插件模板必须选择一个有效的插件")
-			return
-		}
+	if template != nil && template.IsAddon && in.AddonName == "" {
+		return nil, gerror.New("插件模板必须选择一个有效的插件")
 	}
 
-	if in.Id > 0 {
-		lock := generationLock(in.Id)
-		locked, lockErr := lock.TryLock()
-		if lockErr != nil {
-			return nil, gerror.Wrap(lockErr, "获取生成配置锁失败")
-		}
-		if !locked {
-			return nil, gerror.New("代码正在生成，请完成后再保存配置")
-		}
-		defer lock.Close()
-	}
 	// 修改时排除状态、主键和创建时间，防止旧页面覆盖生成结果。
 	if in.Id > 0 {
 		_, err = dao.SysGenCodes.Ctx(ctx).Fields(sysin.GenCodesUpdateFields{}).
@@ -503,14 +492,18 @@ func (s *sSysGenCodes) List(ctx context.Context, in *sysin.GenCodesListInp) (lis
 	}
 
 	if len(list) > 0 {
+		started := time.Now()
 		for _, v := range list {
 			v.GenTemplateGroup = getTpGroup(v)
 			view := &sysin.GenCodesViewModel{SysGenCodes: v.SysGenCodes}
-			if err = s.inspectBuild(ctx, view); err != nil {
+			if err = s.inspectBuildSummary(ctx, view); err != nil {
 				return
 			}
 			v.SysGenCodes, v.GenCodesBuildInfo = view.SysGenCodes, view.GenCodesBuildInfo
 		}
+		g.Log().Debug(ctx, "代码生成列表产物核验完成", g.Map{
+			"count": len(list), "elapsedMs": time.Since(started).Milliseconds(),
+		})
 	}
 	return
 }
@@ -636,14 +629,24 @@ func (s *sSysGenCodes) ColumnList(ctx context.Context, in *sysin.GenCodesColumnL
 }
 
 // Preview 生成预览
-func (s *sSysGenCodes) Preview(ctx context.Context, in *sysin.GenCodesPreviewInp) (res *sysin.GenCodesPreviewModel, err error) {
-	if err = bindAddonMenuParent(ctx, &in.SysGenCodes); err != nil {
+func (s *sSysGenCodes) Preview(ctx context.Context, in *sysin.GenCodesPreviewInp) (*sysin.GenCodesPreviewModel, error) {
+	config, template, err := loadGenerationTemplate(ctx, &in.SysGenCodes)
+	if err != nil {
 		return nil, err
 	}
-	return hggen.Preview(ctx, in)
-}
-
-// Build 提交生成
-func (s *sSysGenCodes) Build(ctx context.Context, in *sysin.GenCodesBuildInp) (err error) {
-	return s.build(ctx, in, s.executeBuild)
+	if template == nil {
+		return hggen.Preview(ctx, in)
+	}
+	if err = bindAddonMenuParent(ctx, &in.SysGenCodes, template); err != nil {
+		return nil, err
+	}
+	var preview *sysin.GenCodesPreviewModel
+	err = runBuildStage(ctx, in.Id, "生成预览", func(ctx context.Context) error {
+		var previewErr error
+		preview, previewErr = views.Curd.DoPreview(ctx, &views.CurdPreviewInput{
+			In: in, DaoConfig: hggen.GetDaoConfig(in.DbName), Config: config,
+		})
+		return previewErr
+	})
+	return preview, err
 }

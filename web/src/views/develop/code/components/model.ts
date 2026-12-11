@@ -116,27 +116,29 @@ export const formGridSpanOptions = [
 ];
 
 // 格式化列字段
-export function formatColumns(columns: any) {
-  if (columns === undefined || columns.length === 0) {
-    columns = [];
-  }
-
-  if (isJsonString(columns)) {
+export function formatColumns(columns: unknown) {
+  if (typeof columns === 'string' && isJsonString(columns)) {
     columns = JSON.parse(columns);
   }
+  if (!Array.isArray(columns)) return [];
 
-  if (columns.length > 0) {
-    for (let i = 0; i < columns.length; i++) {
-      if (!columns[i].formGridSpan) {
-        columns[i].formGridSpan = 1;
-      }
-      if (!columns[i].align) {
-        columns[i].align = 'left';
-      }
-      if (!columns[i].width || columns[i].width < 1) {
-        columns[i].width = null;
-      }
-    }
+  const fields = columns.filter((column) => typeof column?.name === 'string' && column.name);
+  for (const column of fields) {
+    if (!column.formGridSpan) column.formGridSpan = 1;
+    if (!column.align) column.align = 'left';
+    if (!column.width || column.width < 1) column.width = null;
   }
-  return columns;
+  return fields;
+}
+
+export function mergeColumns(columns: unknown, previous: any[]) {
+  const formatted = formatColumns(columns);
+  if (!formatted.length) throw new Error('未返回有效字段');
+
+  return formatted.map((column) => {
+    const existing = previous.find(
+      (item) => item?.name === column.name && item?.dataType === column.dataType
+    );
+    return existing ?? column;
+  });
 }

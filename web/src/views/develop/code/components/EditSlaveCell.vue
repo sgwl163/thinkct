@@ -19,7 +19,7 @@
       >
         <template #tableTitle>
           <n-space>
-            <n-popconfirm @positive-click="reloadColumns(getIndex())">
+            <n-popconfirm @positive-click="reloadColumns">
               <template #trigger>
                 <n-button type="primary" class="min-left-space">
                   <template #icon>
@@ -33,7 +33,7 @@
               重置后将从数据库重新加载该表的默认配置，确定要重置吗？
             </n-popconfirm>
 
-            <n-popconfirm @positive-click="syncColumns(getIndex())">
+            <n-popconfirm @positive-click="syncColumns">
               <template #trigger>
                 <n-button type="primary" class="min-left-space">
                   <template #icon>
@@ -59,14 +59,14 @@
         </template>
       </BasicTable>
     </n-card>
-    <Move ref="moveRef" v-model:columns="dataSource" />
+    <Move ref="moveRef" :columns="dataSource" />
   </n-spin>
 </template>
 
 <script lang="ts" setup>
-  import { computed, h, onMounted, ref } from 'vue';
+  import { computed, h, onBeforeUnmount, ref, watch } from 'vue';
   import { BasicTable } from '@/components/Table';
-  import { formatColumns, genInfoObj, selectListObj } from '@/views/develop/code/components/model';
+  import { mergeColumns, newState, selectListObj, type joinAttr } from './model';
   import { ColumnList } from '@/api/develop/code';
   import {
     NButton,
@@ -77,12 +77,14 @@
     NSelect,
     NSpace,
     NTooltip,
+    useMessage,
   } from 'naive-ui';
   import { HelpCircleOutline, MoveOutline, Reload, Sync, WarningOutline } from '@vicons/ionicons5';
   import { renderIcon, renderTooltip } from '@/utils';
   import Move from './Move.vue';
 
   const emit = defineEmits(['update:value']);
+  const message = useMessage();
 
   interface Props {
     value?: any;
@@ -91,8 +93,8 @@
   }
 
   const props = withDefaults(defineProps<Props>(), {
-    value: genInfoObj,
-    selectList: selectListObj,
+    value: () => newState(null),
+    selectList: () => selectListObj,
     uuid: '',
   });
 
@@ -106,7 +108,33 @@
   });
 
   const show = ref(false);
-  const dataSource = ref([]);
+  const currentJoin = computed<joinAttr | undefined>(() =>
+    formValue.value.options?.join?.find((join) => join?.uuid === props.uuid)
+  );
+  const dataSource = computed(() => {
+    const columns = currentJoin.value?.columns;
+    return Array.isArray(columns) ? columns : [];
+  });
+  const columnContext = computed(() => ({
+    form: formValue.value,
+    id: formValue.value.id,
+    dbName: formValue.value.dbName,
+    uuid: props.uuid,
+    join: currentJoin.value,
+    table: currentJoin.value?.linkTable,
+    alias: currentJoin.value?.alias,
+  }));
+  let requestVersion = 0;
+  onBeforeUnmount(() => requestVersion++);
+
+  watch(
+    columnContext,
+    () => {
+      show.value = false;
+      if (!dataSource.value.length) void loadColumns(true);
+    },
+    { immediate: true }
+  );
   const moveRef = ref();
   const columnCollapse = ref(true);
   const columnsCollapseData = computed(() => {
@@ -237,7 +265,7 @@
             align: 'center',
             render(row) {
               return h(NCheckbox, {
-                defaultChecked: row.isList,
+                checked: row.isList,
                 onUpdateChecked: function (e) {
                   row.isList = e;
                 },
@@ -251,7 +279,7 @@
             align: 'center',
             render(row) {
               return h(NCheckbox, {
-                defaultChecked: row.isExport,
+                checked: row.isExport,
                 onUpdateChecked: function (e) {
                   row.isExport = e;
                 },
@@ -265,7 +293,7 @@
             align: 'center',
             render(row) {
               return h(NCheckbox, {
-                defaultChecked: row.isQuery,
+                checked: row.isQuery,
                 onUpdateChecked: function (e) {
                   row.isQuery = e;
                 },
@@ -342,89 +370,35 @@
   function handleMove() {
     moveRef.value.openModal();
   }
-  function getIndex() {
-    if (formValue.value.options.join.length === 0) {
-      return -1;
-    }
-    for (let i = 0; i < formValue.value.options.join.length; i++) {
-      if (formValue.value.options.join[i].uuid === props.uuid) {
-        return i;
-      }
-    }
-    return -1;
-  }
-
   // 同步字段属性
-  function syncColumns(index: number) {
-    show.value = true;
-    dataSource.value = [];
-
-    const join = formValue.value.options.join[index];
-    const params = {
-      name: formValue.value.dbName,
-      table: join.linkTable,
-      isLink: 1,
-      alias: join.alias,
-    };
-
-    ColumnList(params)
-      .then((res) => {
-        const columns = formatColumns(res);
-        for (let i = 0; i < columns.length; i++) {
-          // 相同字段名称和类型，保留原字段属性
-          const index2 = join.columns.findIndex(
-            (item) => item.name == columns[i].name && item.dataType == columns[i].dataType
-          );
-          if (index2 !== -1) {
-            columns[i] = join.columns[index2];
-          }
-        }
-        join.columns = columns;
-        dataSource.value = join.columns;
-      })
-      .finally(() => {
-        show.value = false;
-      });
+  async function syncColumns() {
+    await loadColumns(false);
   }
 
   // 重载字段属性
-  function reloadColumns(index: number) {
-    show.value = true;
-    dataSource.value = [];
-
-    const join = formValue.value.options.join[index];
-    const params = {
-      name: formValue.value.dbName,
-      table: join.linkTable,
-      isLink: 1,
-      alias: join.alias,
-    };
-
-    ColumnList(params)
-      .then((res) => {
-        join.columns = formatColumns(res);
-        dataSource.value = join.columns;
-      })
-      .finally(() => {
-        show.value = false;
-      });
+  async function reloadColumns() {
+    await loadColumns(true);
   }
 
-  onMounted(() => {
+  async function loadColumns(reset: boolean) {
+    const context = columnContext.value;
+    const join = context.join;
+    if (!context.dbName || !context.table || !join) return;
+    const version = ++requestVersion;
+    const isCurrent = () => version === requestVersion && context === columnContext.value;
     show.value = true;
-    setTimeout(() => {
-      const index = getIndex();
-
-      // 已存在直接加载
-      if (formValue.value.options.join[index].columns.length > 0) {
-        dataSource.value = formValue.value.options.join[index].columns;
-        show.value = false;
-        return;
-      }
-
-      reloadColumns(index);
-    }, 100);
-  });
+    try {
+      const result = await ColumnList(
+        { name: context.dbName, table: context.table, isLink: 1, alias: context.alias },
+        { isShowErrorMessage: false }
+      );
+      if (isCurrent()) join.columns = mergeColumns(result, reset ? [] : dataSource.value);
+    } catch (error: any) {
+      if (isCurrent()) message.error(`关联表字段加载失败：${error?.message || '服务暂时不可用'}`);
+    } finally {
+      if (isCurrent()) show.value = false;
+    }
+  }
 </script>
 
 <style lang="less" scoped></style>

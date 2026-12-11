@@ -622,6 +622,19 @@ func (l *gCurd) DoPreview(ctx context.Context, in *CurdPreviewInput) (res *sysin
 	return
 }
 
+// setGeneratedFilePath applies the shared policy for generated Go and Vue/TS files.
+func (in *CurdPreviewInput) setGeneratedFilePath(genFile *sysin.GenFile, path string) {
+	genFile.Path = path
+	genFile.Required = true
+	genFile.Meth = consts.GenCodesBuildMethCreate
+	if gfile.Exists(path) {
+		genFile.Meth = consts.GenCodesBuildMethSkip
+		if gstr.InArray(in.options.AutoOps, "forcedCover") {
+			genFile.Meth = consts.GenCodesBuildMethCover
+		}
+	}
+}
+
 func (l *gCurd) generateApiContent(ctx context.Context, in *CurdPreviewInput) (err error) {
 	var (
 		name    = "api.go"
@@ -638,17 +651,7 @@ func (l *gCurd) generateApiContent(ctx context.Context, in *CurdPreviewInput) (e
 		return err
 	}
 
-	genFile.Path = file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].ApiPath, strings.ToLower(in.In.VarName), strings.ToLower(in.In.VarName)+".go")
-	genFile.Meth = consts.GenCodesBuildMethCreate
-	if gfile.Exists(genFile.Path) {
-		genFile.Meth = consts.GenCodesBuildMethSkip
-	}
-
-	genFile.Required = true
-
-	if genFile.Meth == consts.GenCodesBuildMethSkip && gstr.InArray(in.options.AutoOps, "forcedCover") {
-		genFile.Meth = consts.GenCodesBuildMethCover
-	}
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].ApiPath, strings.ToLower(in.In.VarName), strings.ToLower(in.In.VarName)+".go"))
 
 	in.content.Views[name] = genFile
 	return
@@ -675,16 +678,7 @@ func (l *gCurd) generateInputContent(ctx context.Context, in *CurdPreviewInput) 
 		return err
 	}
 
-	genFile.Path = file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].InputPath, convert.CamelCaseToUnderline(in.In.VarName)+".go")
-	genFile.Meth = consts.GenCodesBuildMethCreate
-	if gfile.Exists(genFile.Path) {
-		genFile.Meth = consts.GenCodesBuildMethSkip
-	}
-	genFile.Required = true
-
-	if genFile.Meth == consts.GenCodesBuildMethSkip && gstr.InArray(in.options.AutoOps, "forcedCover") {
-		genFile.Meth = consts.GenCodesBuildMethCover
-	}
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].InputPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
 
 	in.content.Views[name] = genFile
 	return
@@ -707,16 +701,7 @@ func (l *gCurd) generateControllerContent(ctx context.Context, in *CurdPreviewIn
 		return err
 	}
 
-	genFile.Path = file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].ControllerPath, convert.CamelCaseToUnderline(in.In.VarName)+".go")
-	genFile.Meth = consts.GenCodesBuildMethCreate
-	if gfile.Exists(genFile.Path) {
-		genFile.Meth = consts.GenCodesBuildMethSkip
-	}
-	genFile.Required = true
-
-	if genFile.Meth == consts.GenCodesBuildMethSkip && gstr.InArray(in.options.AutoOps, "forcedCover") {
-		genFile.Meth = consts.GenCodesBuildMethCover
-	}
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].ControllerPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
 
 	in.content.Views[name] = genFile
 	return
@@ -743,16 +728,7 @@ func (l *gCurd) generateLogicContent(ctx context.Context, in *CurdPreviewInput) 
 		return err
 	}
 
-	genFile.Path = file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].LogicPath, convert.CamelCaseToUnderline(in.In.VarName)+".go")
-	genFile.Meth = consts.GenCodesBuildMethCreate
-	if gfile.Exists(genFile.Path) {
-		genFile.Meth = consts.GenCodesBuildMethSkip
-	}
-	genFile.Required = true
-
-	if genFile.Meth == consts.GenCodesBuildMethSkip && gstr.InArray(in.options.AutoOps, "forcedCover") {
-		genFile.Meth = consts.GenCodesBuildMethCover
-	}
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].LogicPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
 
 	in.content.Views[name] = genFile
 	return
@@ -774,16 +750,7 @@ func (l *gCurd) generateRouterContent(ctx context.Context, in *CurdPreviewInput)
 		return err
 	}
 
-	genFile.Path = file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].RouterPath, convert.CamelCaseToUnderline(in.In.VarName)+".go")
-	genFile.Meth = consts.GenCodesBuildMethCreate
-	if gfile.Exists(genFile.Path) {
-		genFile.Meth = consts.GenCodesBuildMethSkip
-	}
-	genFile.Required = true
-
-	if genFile.Meth == consts.GenCodesBuildMethSkip && gstr.InArray(in.options.AutoOps, "forcedCover") {
-		genFile.Meth = consts.GenCodesBuildMethCover
-	}
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].RouterPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
 
 	in.content.Views[name] = genFile
 	return
@@ -802,16 +769,7 @@ func (l *gCurd) generateWebApiContent(ctx context.Context, in *CurdPreviewInput)
 
 	genFile.Content = FormatTs(genFile.Content)
 
-	genFile.Path = file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebApiPath, gstr.LcFirst(in.In.VarName), "index.ts")
-	genFile.Meth = consts.GenCodesBuildMethCreate
-	if gfile.Exists(genFile.Path) {
-		genFile.Meth = consts.GenCodesBuildMethSkip
-	}
-	genFile.Required = true
-
-	if genFile.Meth == consts.GenCodesBuildMethSkip && gstr.InArray(in.options.AutoOps, "forcedCover") {
-		genFile.Meth = consts.GenCodesBuildMethCover
-	}
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebApiPath, gstr.LcFirst(in.In.VarName), "index.ts"))
 
 	in.content.Views[name] = genFile
 	return
@@ -835,16 +793,7 @@ func (l *gCurd) generateWebModelContent(ctx context.Context, in *CurdPreviewInpu
 
 	genFile.Content = FormatTs(genFile.Content)
 
-	genFile.Path = file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "model.ts")
-	genFile.Meth = consts.GenCodesBuildMethCreate
-	if gfile.Exists(genFile.Path) {
-		genFile.Meth = consts.GenCodesBuildMethSkip
-	}
-	genFile.Required = true
-
-	if genFile.Meth == consts.GenCodesBuildMethSkip && gstr.InArray(in.options.AutoOps, "forcedCover") {
-		genFile.Meth = consts.GenCodesBuildMethCover
-	}
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "model.ts"))
 	in.content.Views[name] = genFile
 	return
 }
@@ -867,16 +816,7 @@ func (l *gCurd) generateWebIndexContent(ctx context.Context, in *CurdPreviewInpu
 
 	genFile.Content = FormatVue(genFile.Content)
 
-	genFile.Path = file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "index.vue")
-	genFile.Meth = consts.GenCodesBuildMethCreate
-	if gfile.Exists(genFile.Path) {
-		genFile.Meth = consts.GenCodesBuildMethSkip
-	}
-	genFile.Required = true
-
-	if genFile.Meth == consts.GenCodesBuildMethSkip && gstr.InArray(in.options.AutoOps, "forcedCover") {
-		genFile.Meth = consts.GenCodesBuildMethCover
-	}
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "index.vue"))
 	in.content.Views[name] = genFile
 	return
 }
@@ -899,15 +839,7 @@ func (l *gCurd) generateWebEditContent(ctx context.Context, in *CurdPreviewInput
 
 	genFile.Content = FormatVue(genFile.Content)
 
-	genFile.Path = file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "edit.vue")
-	genFile.Meth = consts.GenCodesBuildMethCreate
-	if gfile.Exists(genFile.Path) {
-		genFile.Meth = consts.GenCodesBuildMethSkip
-	}
-	genFile.Required = true
-	if genFile.Meth == consts.GenCodesBuildMethSkip && gstr.InArray(in.options.AutoOps, "forcedCover") {
-		genFile.Meth = consts.GenCodesBuildMethCover
-	}
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "edit.vue"))
 
 	if !in.options.Step.HasEdit {
 		genFile.Meth = consts.GenCodesBuildIgnore
@@ -936,16 +868,7 @@ func (l *gCurd) generateWebViewContent(ctx context.Context, in *CurdPreviewInput
 
 	genFile.Content = FormatVue(genFile.Content)
 
-	genFile.Path = file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "view.vue")
-	genFile.Meth = consts.GenCodesBuildMethCreate
-	if gfile.Exists(genFile.Path) {
-		genFile.Meth = consts.GenCodesBuildMethSkip
-	}
-	genFile.Required = true
-
-	if genFile.Meth == consts.GenCodesBuildMethSkip && gstr.InArray(in.options.AutoOps, "forcedCover") {
-		genFile.Meth = consts.GenCodesBuildMethCover
-	}
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "view.vue"))
 
 	if !in.options.Step.HasView {
 		genFile.Meth = consts.GenCodesBuildIgnore

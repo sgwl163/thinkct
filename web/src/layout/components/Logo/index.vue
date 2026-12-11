@@ -1,7 +1,7 @@
 <template>
   <div class="logo">
     <img src="~@/assets/images/logo.png" alt="" :class="{ 'mr-2': !collapsed }" />
-    <!-- <h2 v-show="!collapsed" class="title">{{ projectName }}</h2> -->
+    <h2 v-show="!collapsed" class="title">{{ projectName }}</h2>
   </div>
 </template>
 
@@ -34,10 +34,15 @@
     line-height: 64px;
     overflow: hidden;
     white-space: nowrap;
+    // 新增样式
+    font-size: 16px;
+    font-weight: 700;
+    line-height: normal;
+    transition: 0.5s;
 
     img {
       width: auto;
-      height: 50px;
+      height: 32px;
       border-radius: 2px;
     }
 

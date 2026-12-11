@@ -9,10 +9,10 @@ package gendao
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strconv"
-	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/os/gfile"
@@ -21,32 +21,29 @@ import (
 	"github.com/gogf/gf/v2/util/gconv"
 
 	"hotgo/internal/library/hggen/internal/consts"
-	"hotgo/internal/library/hggen/internal/utility/mlog"
-	"hotgo/internal/library/hggen/internal/utility/utils"
 )
 
-// generateTable generates dao files for given tables.
-func generateTable(ctx context.Context, in CGenDaoInternalInput) {
+// generateTable generates field metadata files for the selected tables.
+func generateTable(ctx context.Context, in CGenDaoInternalInput) error {
 	dirPathTable := gfile.Join(in.Path, in.TablePath)
 	if !in.GenTable {
 		if gfile.Exists(dirPathTable) {
 			in.genItems.AppendDirPath(dirPathTable)
 		}
-		return
+		return nil
 	}
 	in.genItems.AppendDirPath(dirPathTable)
-	for i := 0; i < len(in.TableNames); i++ {
-		var (
-			realTableName = in.TableNames[i]
-			newTableName  = in.NewTableNames[i]
-		)
-		generateTableSingle(ctx, generateTableSingleInput{
+	for i, tableName := range in.TableNames {
+		if err := generateTableSingle(ctx, generateTableSingleInput{
 			CGenDaoInternalInput: in,
-			TableName:            realTableName,
-			NewTableName:         newTableName,
+			TableName:            tableName,
+			NewTableName:         in.NewTableNames[i],
 			DirPathTable:         dirPathTable,
-		})
+		}); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 // generateTableSingleInput is the input parameter for generateTableSingle.
@@ -59,14 +56,8 @@ type generateTableSingleInput struct {
 	DirPathTable string
 }
 
-// generateTableSingle generates dao files for a single table.
-func generateTableSingle(ctx context.Context, in generateTableSingleInput) {
-	// Generating table data preparing.
-	fieldMap, err := in.DB.TableFields(ctx, in.TableName)
-	if err != nil {
-		mlog.Fatalf(`fetching tables fields failed for table "%s": %+v`, in.TableName, err)
-	}
-
+// generateTableSingle generates the field metadata file for a single table.
+func generateTableSingle(ctx context.Context, in generateTableSingleInput) error {
 	tableNameSnakeCase := gstr.CaseSnake(in.NewTableName)
 	fileName := gstr.Trim(tableNameSnakeCase, "-_.")
 	if len(fileName) > 5 && fileName[len(fileName)-5:] == "_test" {
@@ -76,32 +67,23 @@ func generateTableSingle(ctx context.Context, in generateTableSingleInput) {
 	}
 	path := filepath.FromSlash(gfile.Join(in.DirPathTable, fileName+".go"))
 	in.genItems.AppendGeneratedFilePath(path)
-	if in.OverwriteDao || !gfile.Exists(path) {
-		var (
-			ctx        = context.Background()
-			tplContent = getTemplateFromPathOrDefault(
-				in.TplDaoTablePath, consts.TemplateGenTableContent,
-			)
-		)
-		tplView.ClearAssigns()
-		tplView.Assigns(gview.Params{
-			tplVarGroupName:          in.Group,
-			tplVarTableName:          in.TableName,
-			tplVarTableNameCamelCase: formatFieldName(in.NewTableName, FieldNameCaseCamel),
-			tplVarPackageName:        filepath.Base(in.TablePath),
-			tplVarTableFields:        generateTableFields(fieldMap),
-		})
-		indexContent, err := tplView.ParseContent(ctx, tplContent)
-		if err != nil {
-			mlog.Fatalf("parsing template content failed: %v", err)
-		}
-		if err = gfile.PutContents(path, strings.TrimSpace(indexContent)); err != nil {
-			mlog.Fatalf("writing content to '%s' failed: %v", path, err)
-		} else {
-			utils.GoFmt(path)
-			mlog.Print("generated:", gfile.RealPath(path))
-		}
+	if !in.OverwriteDao && gfile.Exists(path) {
+		return nil
 	}
+	tplContent := getTemplateFromPathOrDefault(in.TplDaoTablePath, consts.TemplateGenTableContent)
+	tplView.ClearAssigns()
+	tplView.Assigns(gview.Params{
+		tplVarGroupName:          in.Group,
+		tplVarTableName:          in.TableName,
+		tplVarTableNameCamelCase: formatFieldName(in.NewTableName, FieldNameCaseCamel),
+		tplVarPackageName:        filepath.Base(in.TablePath),
+		tplVarTableFields:        generateTableFields(in.tableFields[in.TableName]),
+	})
+	content, err := tplView.ParseContent(ctx, tplContent)
+	if err != nil {
+		return fmt.Errorf("render table metadata template for %q: %w", in.TableName, err)
+	}
+	return writeGeneratedSource(path, content)
 }
 
 // generateTableFields generates and returns the field definition content for specified table.

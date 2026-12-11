@@ -7,13 +7,13 @@
 package gendao
 
 import (
+	"fmt"
+
 	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/text/gstr"
-
-	"hotgo/internal/library/hggen/internal/utility/mlog"
 )
 
-func doClear(items *CGenDaoInternalGenItems) {
+func doClear(items *CGenDaoInternalGenItems) error {
 	var allGeneratedFilePaths = make([]string, 0)
 	for _, item := range items.Items {
 		allGeneratedFilePaths = append(allGeneratedFilePaths, item.GeneratedFilePaths...)
@@ -25,24 +25,28 @@ func doClear(items *CGenDaoInternalGenItems) {
 		if !item.Clear {
 			continue
 		}
-		doClearItem(item, allGeneratedFilePaths)
+		if err := doClearItem(item, allGeneratedFilePaths); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
-func doClearItem(item CGenDaoInternalGenItem, allGeneratedFilePaths []string) {
+func doClearItem(item CGenDaoInternalGenItem, allGeneratedFilePaths []string) error {
 	var generatedFilePaths = make([]string, 0)
 	for _, dirPath := range item.StorageDirPaths {
 		filePaths, err := gfile.ScanDirFile(dirPath, "*.go", true)
 		if err != nil {
-			mlog.Fatal(err)
+			return fmt.Errorf("scan generated files in %q: %w", dirPath, err)
 		}
 		generatedFilePaths = append(generatedFilePaths, filePaths...)
 	}
 	for _, filePath := range generatedFilePaths {
 		if !gstr.InArray(allGeneratedFilePaths, filePath) {
 			if err := gfile.RemoveFile(filePath); err != nil {
-				mlog.Print(err)
+				return fmt.Errorf("remove generated file %q: %w", filePath, err)
 			}
 		}
 	}
+	return nil
 }

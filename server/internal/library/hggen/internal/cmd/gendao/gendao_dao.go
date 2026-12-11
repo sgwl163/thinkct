@@ -11,7 +11,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/olekukonko/tablewriter"
 
@@ -22,30 +21,28 @@ import (
 	"github.com/gogf/gf/v2/text/gstr"
 
 	"hotgo/internal/library/hggen/internal/consts"
-	"hotgo/internal/library/hggen/internal/utility/mlog"
-	"hotgo/internal/library/hggen/internal/utility/utils"
 )
 
-func generateDao(ctx context.Context, in CGenDaoInternalInput) {
+func generateDao(ctx context.Context, in CGenDaoInternalInput) error {
 	var (
 		dirPathDao         = gfile.Join(in.Path, in.DaoPath)
 		dirPathDaoInternal = gfile.Join(dirPathDao, "internal")
 	)
 	in.genItems.AppendDirPath(dirPathDao)
-	for i := 0; i < len(in.TableNames); i++ {
-		var (
-			realTableName = in.TableNames[i]
-			newTableName  = in.NewTableNames[i]
-		)
-		generateDaoSingle(ctx, generateDaoSingleInput{
+	for i, tableName := range in.TableNames {
+		newTableName := in.NewTableNames[i]
+		if err := generateDaoSingle(ctx, generateDaoSingleInput{
 			CGenDaoInternalInput: in,
-			TableName:            realTableName,
+			TableName:            tableName,
 			NewTableName:         newTableName,
 			DirPathDao:           dirPathDao,
 			DirPathDaoInternal:   dirPathDaoInternal,
 			IsSharding:           in.ShardingTableSet.Contains(newTableName),
-		})
+		}); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 type generateDaoSingleInput struct {
@@ -60,12 +57,7 @@ type generateDaoSingleInput struct {
 }
 
 // generateDaoSingle generates the dao and model content of given table.
-func generateDaoSingle(ctx context.Context, in generateDaoSingleInput) {
-	// Generating table data preparing.
-	fieldMap, err := in.DB.TableFields(ctx, in.TableName)
-	if err != nil {
-		mlog.Fatalf(`fetching tables fields failed for table "%s": %+v`, in.TableName, err)
-	}
+func generateDaoSingle(ctx context.Context, in generateDaoSingleInput) error {
 	var (
 		tableNameCamelCase      = formatFieldName(in.NewTableName, FieldNameCaseCamel)
 		tableNameCamelLowerCase = formatFieldName(in.NewTableName, FieldNameCaseCamelLower)
@@ -73,7 +65,11 @@ func generateDaoSingle(ctx context.Context, in generateDaoSingleInput) {
 		importPrefix            = in.ImportPrefix
 	)
 	if importPrefix == "" {
-		importPrefix = utils.GetImportPath(gfile.Join(in.Path, in.DaoPath))
+		var err error
+		importPrefix, err = GoImportPath(in.DirPathDao)
+		if err != nil {
+			return err
+		}
 	} else {
 		importPrefix = gstr.Join(g.SliceStr{importPrefix, in.DaoPath}, "/")
 	}
@@ -86,22 +82,24 @@ func generateDaoSingle(ctx context.Context, in generateDaoSingleInput) {
 	}
 
 	// dao - index
-	generateDaoIndex(generateDaoIndexInput{
+	if err := generateDaoIndex(ctx, generateDaoIndexInput{
 		generateDaoSingleInput:  in,
 		TableNameCamelCase:      tableNameCamelCase,
 		TableNameCamelLowerCase: tableNameCamelLowerCase,
 		ImportPrefix:            importPrefix,
 		FileName:                fileName,
-	})
+	}); err != nil {
+		return err
+	}
 
 	// dao - internal
-	generateDaoInternal(generateDaoInternalInput{
+	return generateDaoInternal(ctx, generateDaoInternalInput{
 		generateDaoSingleInput:  in,
 		TableNameCamelCase:      tableNameCamelCase,
 		TableNameCamelLowerCase: tableNameCamelLowerCase,
 		ImportPrefix:            importPrefix,
 		FileName:                fileName,
-		FieldMap:                fieldMap,
+		FieldMap:                in.tableFields[in.TableName],
 	})
 }
 
@@ -113,38 +111,29 @@ type generateDaoIndexInput struct {
 	FileName                string
 }
 
-func generateDaoIndex(in generateDaoIndexInput) {
+func generateDaoIndex(ctx context.Context, in generateDaoIndexInput) error {
 	path := filepath.FromSlash(gfile.Join(in.DirPathDao, in.FileName+".go"))
 	// It should add path to result slice whenever it would generate the path file or not.
 	in.genItems.AppendGeneratedFilePath(path)
-	if in.OverwriteDao || !gfile.Exists(path) {
-		var (
-			ctx        = context.Background()
-			tplContent = getTemplateFromPathOrDefault(
-				in.TplDaoIndexPath, consts.TemplateGenDaoIndexContent,
-			)
-		)
-		tplView.ClearAssigns()
-		tplView.Assigns(gview.Params{
-			tplVarTableSharding:           in.IsSharding,
-			tplVarTableShardingPrefix:     in.NewTableName + "_",
-			tplVarImportPrefix:            in.ImportPrefix,
-			tplVarTableName:               in.TableName,
-			tplVarTableNameCamelCase:      in.TableNameCamelCase,
-			tplVarTableNameCamelLowerCase: in.TableNameCamelLowerCase,
-			tplVarPackageName:             filepath.Base(in.DaoPath),
-		})
-		indexContent, err := tplView.ParseContent(ctx, tplContent)
-		if err != nil {
-			mlog.Fatalf("parsing template content failed: %v", err)
-		}
-		if err = gfile.PutContents(path, strings.TrimSpace(indexContent)); err != nil {
-			mlog.Fatalf("writing content to '%s' failed: %v", path, err)
-		} else {
-			utils.GoFmt(path)
-			mlog.Print("generated:", gfile.RealPath(path))
-		}
+	if !in.OverwriteDao && gfile.Exists(path) {
+		return nil
 	}
+	tplContent := getTemplateFromPathOrDefault(in.TplDaoIndexPath, consts.TemplateGenDaoIndexContent)
+	tplView.ClearAssigns()
+	tplView.Assigns(gview.Params{
+		tplVarTableSharding:           in.IsSharding,
+		tplVarTableShardingPrefix:     in.NewTableName + "_",
+		tplVarImportPrefix:            in.ImportPrefix,
+		tplVarTableName:               in.TableName,
+		tplVarTableNameCamelCase:      in.TableNameCamelCase,
+		tplVarTableNameCamelLowerCase: in.TableNameCamelLowerCase,
+		tplVarPackageName:             filepath.Base(in.DaoPath),
+	})
+	indexContent, err := tplView.ParseContent(ctx, tplContent)
+	if err != nil {
+		return fmt.Errorf("render DAO index template for %q: %w", in.TableName, err)
+	}
+	return writeGeneratedSource(path, indexContent)
 }
 
 type generateDaoInternalInput struct {
@@ -156,14 +145,9 @@ type generateDaoInternalInput struct {
 	FieldMap                map[string]*gdb.TableField
 }
 
-func generateDaoInternal(in generateDaoInternalInput) {
-	var (
-		ctx                    = context.Background()
-		removeFieldPrefixArray = gstr.SplitAndTrim(in.RemoveFieldPrefix, ",")
-		tplContent             = getTemplateFromPathOrDefault(
-			in.TplDaoInternalPath, consts.TemplateGenDaoInternalContent,
-		)
-	)
+func generateDaoInternal(ctx context.Context, in generateDaoInternalInput) error {
+	removeFieldPrefixArray := gstr.SplitAndTrim(in.RemoveFieldPrefix, ",")
+	tplContent := getTemplateFromPathOrDefault(in.TplDaoInternalPath, consts.TemplateGenDaoInternalContent)
 	tplView.ClearAssigns()
 	tplView.Assigns(gview.Params{
 		tplVarImportPrefix:            in.ImportPrefix,
@@ -177,16 +161,11 @@ func generateDaoInternal(in generateDaoInternalInput) {
 	assignDefaultVar(tplView, in.CGenDaoInternalInput)
 	modelContent, err := tplView.ParseContent(ctx, tplContent)
 	if err != nil {
-		mlog.Fatalf("parsing template content failed: %v", err)
+		return fmt.Errorf("render DAO internal template for %q: %w", in.TableName, err)
 	}
 	path := filepath.FromSlash(gfile.Join(in.DirPathDaoInternal, in.FileName+".go"))
 	in.genItems.AppendGeneratedFilePath(path)
-	if err := gfile.PutContents(path, strings.TrimSpace(modelContent)); err != nil {
-		mlog.Fatalf("writing content to '%s' failed: %v", path, err)
-	} else {
-		utils.GoFmt(path)
-		mlog.Print("generated:", gfile.RealPath(path))
-	}
+	return writeGeneratedSource(path, modelContent)
 }
 
 // generateColumnNamesForDao generates and returns the column names assignment content of column struct

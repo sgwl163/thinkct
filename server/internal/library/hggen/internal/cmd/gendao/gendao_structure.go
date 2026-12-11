@@ -28,15 +28,18 @@ type generateStructDefinitionInput struct {
 	IsDo       bool                       // Is generating DTO struct.
 }
 
-func generateStructDefinition(ctx context.Context, in generateStructDefinitionInput) (string, []string) {
+func generateStructDefinition(ctx context.Context, in generateStructDefinitionInput) (string, []string, error) {
 	var appendImports []string
 	buffer := bytes.NewBuffer(nil)
 	array := make([][]string, len(in.FieldMap))
 	names := sortFieldKeyForDao(in.FieldMap)
 	for index, name := range names {
-		var imports string
 		field := in.FieldMap[name]
-		array[index], imports = generateStructFieldDefinition(ctx, field, in)
+		definition, imports, err := generateStructFieldDefinition(ctx, field, in)
+		if err != nil {
+			return "", nil, err
+		}
+		array[index] = definition
 		if imports != "" {
 			appendImports = append(appendImports, imports)
 		}
@@ -56,7 +59,7 @@ func generateStructDefinition(ctx context.Context, in generateStructDefinitionIn
 	}
 	buffer.WriteString(stContent)
 	buffer.WriteString("}")
-	return buffer.String(), appendImports
+	return buffer.String(), appendImports, nil
 }
 
 func getTypeMappingInfo(
@@ -93,11 +96,11 @@ func getTypeMappingInfo(
 // generateStructFieldDefinition generates and returns the attribute definition for specified field.
 func generateStructFieldDefinition(
 	ctx context.Context, field *gdb.TableField, in generateStructDefinitionInput,
-) (attrLines []string, appendImport string) {
+) ([]string, string, error) {
 	var (
-		err              error
-		localTypeName    gdb.LocalType
+		appendImport     string
 		localTypeNameStr string
+		attrLines        []string
 		jsonTag          = gstr.CaseConvert(field.Name, gstr.CaseTypeMatch(in.JsonCase))
 	)
 
@@ -106,9 +109,9 @@ func generateStructFieldDefinition(
 	}
 
 	if localTypeNameStr == "" {
-		localTypeName, err = in.DB.CheckLocalTypeForField(ctx, field.Type, nil)
+		localTypeName, err := in.DB.CheckLocalTypeForField(ctx, field.Type, nil)
 		if err != nil {
-			panic(err)
+			return nil, "", fmt.Errorf("resolve DAO field type for table %q, field %q failed", in.TableName, field.Name)
 		}
 		localTypeNameStr = string(localTypeName)
 		switch localTypeName {
@@ -177,7 +180,7 @@ func generateStructFieldDefinition(
 		}
 		attrLines[k] = v
 	}
-	return attrLines, appendImport
+	return attrLines, appendImport, nil
 }
 
 type FieldNameCase string

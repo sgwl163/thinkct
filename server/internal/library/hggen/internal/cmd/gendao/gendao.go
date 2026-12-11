@@ -8,24 +8,30 @@ package gendao
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/olekukonko/tablewriter"
 	"github.com/olekukonko/tablewriter/renderer"
 	"github.com/olekukonko/tablewriter/tw"
 	"golang.org/x/mod/modfile"
+	"golang.org/x/tools/imports"
 
 	"github.com/gogf/gf/v2/container/garray"
 	"github.com/gogf/gf/v2/container/gset"
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gfile"
-	"github.com/gogf/gf/v2/os/gproc"
 	"github.com/gogf/gf/v2/os/gtime"
 	"github.com/gogf/gf/v2/os/gview"
 	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
+	"github.com/gogf/gf/v2/util/gconv"
 
 	"hotgo/internal/library/hggen/internal/utility/mlog"
 	"hotgo/internal/library/hggen/internal/utility/utils"
@@ -79,6 +85,7 @@ type (
 		TableNames       []string
 		NewTableNames    []string
 		ShardingTableSet *gset.StrSet
+		tableFields      map[string]map[string]*gdb.TableField
 	}
 	DBTableFieldName    = string
 	DBFieldTypeName     = string
@@ -121,97 +128,86 @@ var (
 	})
 )
 
-func (c CGenDao) Dao(ctx context.Context, in CGenDaoInput) (out *CGenDaoOutput, err error) {
+func (c CGenDao) Dao(ctx context.Context, in CGenDaoInput) (*CGenDaoOutput, error) {
 	in.genItems = newCGenDaoInternalGenItems()
-	if in.Link != "" {
-		doGenDaoForArray(ctx, -1, in)
-	} else if g.Cfg().Available(ctx) {
-		v := g.Cfg().MustGet(ctx, CGenDaoConfig)
-		if v.IsSlice() {
-			for i := 0; i < len(v.Interfaces()); i++ {
-				doGenDaoForArray(ctx, i, in)
-			}
-		} else {
-			doGenDaoForArray(ctx, -1, in)
+	if in.Link != "" || !g.Cfg().Available(ctx) {
+		if err := generate(ctx, in); err != nil {
+			return nil, err
 		}
 	} else {
-		doGenDaoForArray(ctx, -1, in)
-	}
-	doClear(in.genItems)
-	mlog.Print("done!")
-	return
-}
-
-// doGenDaoForArray implements the "gen dao" command for configuration array.
-func doGenDaoForArray(ctx context.Context, index int, in CGenDaoInput) {
-	if in.genItems == nil {
-		in.genItems = newCGenDaoInternalGenItems()
-	}
-	
-	var (
-		err error
-		db  gdb.DB
-	)
-	if index >= 0 {
-		err = g.Cfg().MustGet(
-			ctx,
-			fmt.Sprintf(`%s.%d`, CGenDaoConfig, index),
-		).Scan(&in)
+		configs, err := g.Cfg().Get(ctx, CGenDaoConfig)
 		if err != nil {
-			mlog.Fatalf(`invalid configuration of "%s": %+v`, CGenDaoConfig, err)
+			return nil, errors.New("read DAO configuration failed")
+		}
+		if configs.IsSlice() {
+			for i, cfg := range configs.Interfaces() {
+				item := in
+				// Scan into item-specific values so one entry cannot change the CLI defaults.
+				item.TypeMapping = maps.Clone(in.TypeMapping)
+				item.FieldMapping = maps.Clone(in.FieldMapping)
+				item.ShardingPattern = append([]string(nil), in.ShardingPattern...)
+				if cfg == nil || gconv.Scan(cfg, &item) != nil {
+					return nil, fmt.Errorf("invalid DAO configuration item %d", i+1)
+				}
+				if err := generate(ctx, item); err != nil {
+					return nil, fmt.Errorf("generate DAO configuration item %d: %w", i+1, err)
+				}
+			}
+		} else if err := generate(ctx, in); err != nil {
+			return nil, err
 		}
 	}
-	if dirRealPath := gfile.RealPath(in.Path); dirRealPath == "" {
-		mlog.Fatalf(`path "%s" does not exist`, in.Path)
+	if err := doClear(in.genItems); err != nil {
+		return nil, err
+	}
+	mlog.Print("done!")
+	return nil, nil
+}
+
+// GenerateOne generates a single configuration for callers that stage their own output.
+func GenerateOne(ctx context.Context, in CGenDaoInput) error {
+	in.genItems = newCGenDaoInternalGenItems()
+	return generate(ctx, in)
+}
+
+func generate(ctx context.Context, in CGenDaoInput) (err error) {
+	if gfile.RealPath(in.Path) == "" {
+		return fmt.Errorf("DAO output directory %q does not exist", in.Path)
 	}
 	removePrefixArray := gstr.SplitAndTrim(in.RemovePrefix, ",")
 
-	// It uses user passed database configuration.
+	// Configuration and driver errors can include the database connection string.
+	var db gdb.DB
 	if in.Link != "" {
-		var tempGroup = gtime.TimestampNanoStr()
-		err = gdb.AddConfigNode(tempGroup, gdb.ConfigNode{
-			Link: in.Link,
-		})
-		if err != nil {
-			mlog.Fatalf(`database configuration failed: %+v`, err)
-		}
-		if db, err = gdb.Instance(tempGroup); err != nil {
-			mlog.Fatalf(`database initialization failed: %+v`, err)
-		}
+		db, err = gdb.New(gdb.ConfigNode{Link: in.Link})
 	} else {
-		db = g.DB(in.Group)
+		err = g.Try(ctx, func(context.Context) { db = g.DB(in.Group) })
 	}
-	if db == nil {
-		mlog.Fatal(`database initialization failed, may be invalid database configuration`)
+	if err != nil || db == nil {
+		return errors.New("DAO database initialization failed")
+	}
+	if in.Link != "" {
+		defer func() {
+			if closeErr := db.Close(ctx); closeErr != nil && err == nil {
+				err = errors.New("close DAO database failed")
+			}
+		}()
 	}
 
 	var tableNames []string
 	if in.Tables != "" {
 		tableNames = gstr.SplitAndTrim(in.Tables, ",")
-	} else {
-		tableNames, err = db.Tables(context.TODO())
-		if err != nil {
-			mlog.Fatalf("fetching tables failed: %+v", err)
-		}
+	} else if tableNames, err = db.Tables(ctx); err != nil {
+		return errors.New("fetch DAO tables failed")
 	}
-	// Table excluding.
 	if in.TablesEx != "" {
 		array := garray.NewStrArrayFrom(tableNames)
 		for _, p := range gstr.SplitAndTrim(in.TablesEx, ",") {
 			if gstr.Contains(p, "*") || gstr.Contains(p, "?") {
-				p = gstr.ReplaceByMap(p, map[string]string{
-					"\r": "",
-					"\n": "",
-				})
-				p = gstr.ReplaceByMap(p, map[string]string{
-					"*": "\r",
-					"?": "\n",
-				})
+				p = gstr.ReplaceByMap(p, map[string]string{"\r": "", "\n": ""})
+				p = gstr.ReplaceByMap(p, map[string]string{"*": "\r", "?": "\n"})
 				p = gregex.Quote(p)
-				p = gstr.ReplaceByMap(p, map[string]string{
-					"\r": ".*",
-					"\n": ".",
-				})
+				p = gstr.ReplaceByMap(p, map[string]string{"\r": ".*", "\n": "."})
 				for _, v := range array.Clone().Slice() {
 					if gregex.IsMatchString(p, v) {
 						array.RemoveValue(v)
@@ -224,10 +220,10 @@ func doGenDaoForArray(ctx context.Context, index int, in CGenDaoInput) {
 		tableNames = array.Slice()
 	}
 
-	// merge default typeMapping to input typeMapping.
 	if in.TypeMapping == nil {
-		in.TypeMapping = defaultTypeMapping
+		in.TypeMapping = maps.Clone(defaultTypeMapping)
 	} else {
+		in.TypeMapping = maps.Clone(in.TypeMapping)
 		for key, typeMapping := range defaultTypeMapping {
 			if _, ok := in.TypeMapping[key]; !ok {
 				in.TypeMapping[key] = typeMapping
@@ -235,84 +231,128 @@ func doGenDaoForArray(ctx context.Context, index int, in CGenDaoInput) {
 		}
 	}
 
-	// Generating dao & model go files one by one according to given table name.
 	var (
-		newTableNames       = make([]string, len(tableNames))
+		newTableNames       = make([]string, 0, len(tableNames))
+		selectedTables      = make([]string, 0, len(tableNames))
 		shardingNewTableSet = gset.NewStrSet()
 	)
-	for i, tableName := range tableNames {
+	for _, tableName := range tableNames {
+		if tableName == "" {
+			continue
+		}
 		newTableName := tableName
 		for _, v := range removePrefixArray {
 			newTableName = gstr.TrimLeftStr(newTableName, v, 1)
 		}
-		if len(in.ShardingPattern) > 0 {
-			for _, pattern := range in.ShardingPattern {
-				var (
-					match      []string
-					regPattern = gstr.Replace(pattern, "?", `(.+)`)
-				)
-				match, err = gregex.MatchString(regPattern, newTableName)
-				if err != nil {
-					mlog.Fatalf(`invalid sharding pattern "%s": %+v`, pattern, err)
-				}
-				if len(match) < 2 {
-					continue
-				}
-				newTableName = gstr.Replace(pattern, "?", "")
-				newTableName = gstr.Trim(newTableName, `_.-`)
-				if shardingNewTableSet.Contains(newTableName) {
-					tableNames[i] = ""
-					continue
-				}
-				// Add prefix to sharding table name, if not, the isSharding check would not match.
-				shardingNewTableSet.Add(in.Prefix + newTableName)
+		skip := false
+		for _, pattern := range in.ShardingPattern {
+			match, matchErr := gregex.MatchString(gstr.Replace(pattern, "?", `(.+)`), newTableName)
+			if matchErr != nil {
+				return fmt.Errorf("invalid DAO sharding pattern: %w", matchErr)
 			}
+			if len(match) < 2 {
+				continue
+			}
+			newTableName = gstr.Trim(gstr.Replace(pattern, "?", ""), `_.-`)
+			if shardingNewTableSet.Contains(newTableName) {
+				skip = true
+				continue
+			}
+			shardingNewTableSet.Add(in.Prefix + newTableName)
+		}
+		if skip {
+			continue
 		}
 		newTableName = in.Prefix + newTableName
-		if tableNames[i] != "" {
-			// If shardingNewTableSet contains newTableName (tableName is empty), it should not be added to tableNames, make it empty and filter later.
-			newTableNames[i] = newTableName
+		if newTableName == "" {
+			return fmt.Errorf("generated name for DAO table %q is empty", tableName)
 		}
+		selectedTables = append(selectedTables, tableName)
+		newTableNames = append(newTableNames, newTableName)
 	}
-	tableNames = garray.NewStrArrayFrom(tableNames).FilterEmpty().Slice()
-	newTableNames = garray.NewStrArrayFrom(newTableNames).FilterEmpty().Slice() // Filter empty table names. make sure that newTableNames and tableNames have the same length.
+
+	fieldsByTable := make(map[string]map[string]*gdb.TableField, len(selectedTables))
+	for _, tableName := range selectedTables {
+		if _, ok := fieldsByTable[tableName]; ok {
+			continue
+		}
+		fields, err := db.TableFields(ctx, tableName)
+		if err != nil {
+			return fmt.Errorf("fetch DAO fields for table %q failed", tableName)
+		}
+		fieldsByTable[tableName] = fields
+	}
+
 	in.genItems.Scale()
-
-	// Dao: index and internal.
-	generateDao(ctx, CGenDaoInternalInput{
+	internalInput := CGenDaoInternalInput{
 		CGenDaoInput:     in,
 		DB:               db,
-		TableNames:       tableNames,
+		TableNames:       selectedTables,
 		NewTableNames:    newTableNames,
 		ShardingTableSet: shardingNewTableSet,
-	})
-	// Table: table fields.
-	generateTable(ctx, CGenDaoInternalInput{
-		CGenDaoInput:     in,
-		DB:               db,
-		TableNames:       tableNames,
-		NewTableNames:    newTableNames,
-		ShardingTableSet: shardingNewTableSet,
-	})
-	// Do.
-	generateDo(ctx, CGenDaoInternalInput{
-		CGenDaoInput:  in,
-		DB:            db,
-		TableNames:    tableNames,
-		NewTableNames: newTableNames,
-	})
-	// Entity.
-	generateEntity(ctx, CGenDaoInternalInput{
-		CGenDaoInput:  in,
-		DB:            db,
-		TableNames:    tableNames,
-		NewTableNames: newTableNames,
-	})
-
+		tableFields:      fieldsByTable,
+	}
+	if err = generateDao(ctx, internalInput); err != nil {
+		return err
+	}
+	if err = generateTable(ctx, internalInput); err != nil {
+		return err
+	}
+	if err = generateDo(ctx, internalInput); err != nil {
+		return err
+	}
+	if err = generateEntity(ctx, internalInput); err != nil {
+		return err
+	}
 	in.genItems.SetClear(in.Clear)
+	return nil
 }
 
-func getImportPartContent(ctx context.Context, source string, isDo bool, appendImports []string) string {
+// GoImportPath resolves the import path of a DAO output directory without creating it.
+func GoImportPath(dir string) (string, error) {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve DAO output directory: %w", err)
+	}
+	for parent := absDir; ; parent = filepath.Dir(parent) {
+		modPath := filepath.Join(parent, "go.mod")
+		contents, err := os.ReadFile(modPath)
+		if err == nil {
+			module := modfile.ModulePath(contents)
+			if module == "" {
+				return "", fmt.Errorf("missing or invalid module directive in %q", modPath)
+			}
+			suffix, err := filepath.Rel(parent, absDir)
+			if err != nil {
+				return "", fmt.Errorf("resolve DAO import path: %w", err)
+			}
+			if suffix == "." {
+				return module, nil
+			}
+			return module + "/" + filepath.ToSlash(suffix), nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("read go.mod: %w", err)
+		}
+		if filepath.Dir(parent) == parent {
+			return "", fmt.Errorf("go.mod not found for DAO output directory %q", dir)
+		}
+	}
+}
+
+func writeGeneratedSource(path, source string) error {
+	formatted, err := imports.Process(path, []byte(strings.TrimSpace(source)), nil)
+	if err != nil {
+		return fmt.Errorf("format generated Go source %q: %w", path, err)
+	}
+	if err = gfile.PutBytes(path, formatted); err != nil {
+		return fmt.Errorf("write generated file %q: %w", path, err)
+	}
+	mlog.Print("generated:", gfile.RealPath(path))
+	return nil
+}
+
+func getImportPartContent(ctx context.Context, source string, isDo bool, appendImports []string) (string, error) {
 	var packageImportsArray = garray.NewStrArray()
 	if isDo {
 		packageImportsArray.Append(`"github.com/gogf/gf/v2/frame/g"`)
@@ -334,11 +374,15 @@ func getImportPartContent(ctx context.Context, source string, isDo bool, appendI
 	if len(appendImports) > 0 {
 		goModPath := utils.GetModPath()
 		if goModPath == "" {
-			mlog.Fatal("go.mod not found in current project")
+			return "", errors.New("go.mod not found in current project")
 		}
-		mod, err := modfile.Parse(goModPath, gfile.GetBytes(goModPath), nil)
+		contents, err := os.ReadFile(goModPath)
 		if err != nil {
-			mlog.Fatalf("parse go.mod failed: %+v", err)
+			return "", fmt.Errorf("read go.mod: %w", err)
+		}
+		mod, err := modfile.Parse(goModPath, contents, nil)
+		if err != nil {
+			return "", fmt.Errorf("parse go.mod: %w", err)
 		}
 		for _, appendImport := range appendImports {
 			found := false
@@ -349,8 +393,8 @@ func getImportPartContent(ctx context.Context, source string, isDo bool, appendI
 				}
 			}
 			if !found {
-				if err = gproc.ShellRun(ctx, `go get `+appendImport); err != nil {
-					mlog.Fatalf(`%+v`, err)
+				if err = exec.CommandContext(ctx, "go", "get", "--", appendImport).Run(); err != nil {
+					return "", fmt.Errorf("go get %q: %w", appendImport, err)
 				}
 			}
 			packageImportsArray.Append(fmt.Sprintf(`"%s"`, appendImport))
@@ -362,7 +406,7 @@ func getImportPartContent(ctx context.Context, source string, isDo bool, appendI
 	if packageImportsArray.Len() > 0 {
 		packageImportsStr = fmt.Sprintf("import(\n%s\n)", packageImportsArray.Join("\n"))
 	}
-	return packageImportsStr
+	return packageImportsStr, nil
 }
 
 func assignDefaultVar(view *gview.View, in CGenDaoInternalInput) {

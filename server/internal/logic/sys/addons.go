@@ -95,6 +95,16 @@ func (s *sSysAddons) List(ctx context.Context, in *sysin.AddonsListInp) (list []
 
 // Build 提交生成
 func (s *sSysAddons) Build(ctx context.Context, in *sysin.AddonsBuildInp) (err error) {
+	lock := generationLock(0)
+	locked, err := lock.TryLock()
+	if err != nil {
+		return gerror.Wrap(err, "获取插件生成锁失败")
+	}
+	if !locked {
+		return gerror.New("插件或代码生成正在操作，请稍后重试")
+	}
+	defer lock.Close()
+
 	config, err := service.SysConfig().GetLoadGenerate(ctx)
 	if err != nil {
 		return

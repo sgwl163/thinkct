@@ -13,6 +13,7 @@ import (
 	"hotgo/internal/dao"
 	"hotgo/internal/library/addons"
 	"hotgo/internal/library/hgorm"
+	"hotgo/internal/model"
 	"hotgo/internal/model/entity"
 	"hotgo/internal/model/input/adminin"
 	"hotgo/internal/service"
@@ -298,28 +299,16 @@ func insertAddonMenu(ctx context.Context, menu *entity.AdminMenu, existing []*en
 
 // bindAddonMenuParent 同时用于保存、预览和构建；保持这三个入口的父菜单一致。
 // 只补全默认根目录，不覆盖已明确选择的上级，也不自动打开被取消的菜单生成选项。
-func bindAddonMenuParent(ctx context.Context, record *entity.SysGenCodes) error {
-	if record.GenType != consts.GenCodesTypeCurd && record.GenType != consts.GenCodesTypeTree {
-		return nil
-	}
-	if record.Options == nil || !gstr.InArray(record.Options.Get("autoOps").Strings(), "genMenuPermissions") || record.Options.Get("menu.pid").Int64() > 0 {
-		return nil
-	}
-	config, err := service.SysConfig().GetLoadGenerate(ctx)
-	if err != nil {
-		return err
-	}
-	if config == nil || record.GenTemplate < 0 || record.GenTemplate >= len(config.Application.Crud.Templates) || config.Application.Crud.Templates[record.GenTemplate] == nil {
-		return gerror.New("生成模板不存在")
-	}
-	if !config.Application.Crud.Templates[record.GenTemplate].IsAddon {
+func bindAddonMenuParent(ctx context.Context, record *entity.SysGenCodes, template *model.GenerateAppCrudTemplate) error {
+	if template == nil || !template.IsAddon || record.Options == nil ||
+		!gstr.InArray(record.Options.Get("autoOps").Strings(), "genMenuPermissions") || record.Options.Get("menu.pid").Int64() > 0 {
 		return nil
 	}
 	if record.AddonName == "" {
 		return gerror.New("插件模板必须选择一个有效的插件")
 	}
 	var menus []*entity.AdminMenu
-	if err = dao.AdminMenu.Ctx(ctx).Scan(&menus); err != nil {
+	if err := dao.AdminMenu.Ctx(ctx).Scan(&menus); err != nil {
 		return gerror.Wrap(err, "查询插件上级菜单失败")
 	}
 	root, err := findAddonMenuRoot(menus, record.AddonName)

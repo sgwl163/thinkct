@@ -6,13 +6,15 @@
 package hggen
 
 import (
-	_ "hotgo/internal/library/hggen/internal/cmd/gendao"
-	"hotgo/internal/library/hggen/internal/utility/utils"
-	_ "unsafe"
-
-	"github.com/gogf/gf/v2/os/gfile"
-
 	"context"
+	"sort"
+	"sync"
+
+	"github.com/gogf/gf/v2/errors/gerror"
+	"github.com/gogf/gf/v2/frame/g"
+	"github.com/gogf/gf/v2/os/gfile"
+	"github.com/gogf/gf/v2/util/gconv"
+
 	"hotgo/internal/consts"
 	"hotgo/internal/library/addons"
 	"hotgo/internal/library/hggen/internal/cmd"
@@ -23,16 +25,7 @@ import (
 	"hotgo/internal/model/input/form"
 	"hotgo/internal/model/input/sysin"
 	"hotgo/internal/service"
-	"sort"
-	"sync"
-
-	"github.com/gogf/gf/v2/errors/gerror"
-	"github.com/gogf/gf/v2/frame/g"
-	"github.com/gogf/gf/v2/util/gconv"
 )
-
-//go:linkname doGenDaoForArray hotgo/internal/library/hggen/internal/cmd/gendao.doGenDaoForArray
-func doGenDaoForArray(ctx context.Context, index int, in gendao.CGenDaoInput)
 
 var buildMu sync.Mutex
 
@@ -46,7 +39,7 @@ func Dao(ctx context.Context) (err error) {
 	for _, v := range daoConfig {
 		inp := defaultGenDaoInput
 		if err = gconv.Scan(v, &inp); err != nil {
-			return
+			return gerror.New("读取 DAO 生成配置失败")
 		}
 		oldPath := inp.Path
 		inp.ImportPrefix = utils.GetImportPath(inp.Path)
@@ -62,7 +55,9 @@ func Dao(ctx context.Context) (err error) {
 			return err
 		}
 
-		doGenDaoForArray(ctx, -1, inp)
+		if err = gendao.GenerateOne(ctx, inp); err != nil {
+			return err
+		}
 
 		if err = gfile.CopyDir(inp.Path, gfile.Pwd()+"/"+oldPath); err != nil {
 			err = gerror.Newf("拷贝生成文件失败:%v", err)

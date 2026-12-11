@@ -81,7 +81,7 @@ func Build(ctx context.Context, option *BuildOption) (err error) {
 		content := gstr.ReplaceByMap(gfile.GetContents(path), replaces)
 
 		if err = gfile.PutContents(flowFile, content); err != nil {
-			break
+			return gerror.Wrapf(err, "写入插件文件失败：%s", flowFile)
 		}
 	}
 

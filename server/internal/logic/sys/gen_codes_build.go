@@ -32,6 +32,18 @@ func generationLock(id int64) *flock.Flock {
 	return flock.New(filepath.Join(os.TempDir(), fmt.Sprintf("hotgo-generate-%x-%d.lock", key[:12], id)))
 }
 
+func lockGenerationRecord(id int64) (*flock.Flock, error) {
+	lock := generationLock(id)
+	locked, err := lock.TryLock()
+	if err != nil {
+		return nil, gerror.Wrap(err, "获取生成配置锁失败")
+	}
+	if !locked {
+		return nil, gerror.New("生成配置正在使用，请稍后重试")
+	}
+	return lock, nil
+}
+
 // runBuildStage 记录关键阶段和耗时；不记录生成内容、SQL 或数据库配置。
 func runBuildStage(ctx context.Context, id int64, stage string, execute func(context.Context) error) error {
 	started := time.Now()
@@ -47,7 +59,8 @@ func runBuildStage(ctx context.Context, id int64, stage string, execute func(con
 	return err
 }
 
-func (s *sSysGenCodes) build(ctx context.Context, in *sysin.GenCodesBuildInp, execute func(context.Context, *sysin.GenCodesBuildInp) error) (err error) {
+// Build 提交生成。
+func (s *sSysGenCodes) Build(ctx context.Context, in *sysin.GenCodesBuildInp) (err error) {
 	lock := generationLock(0)
 	locked, err := lock.TryLock()
 	if err != nil {
@@ -58,21 +71,31 @@ func (s *sSysGenCodes) build(ctx context.Context, in *sysin.GenCodesBuildInp, ex
 	}
 	defer lock.Close()
 
-	saved, err := s.Edit(ctx, &sysin.GenCodesEditInp{SysGenCodes: in.SysGenCodes})
+	// 已有记录从保存配置到写入最终状态始终持锁。新增记录在插入后才能按 ID 加锁。
+	existing := in.Id > 0
+	if existing {
+		recordLock, err := lockGenerationRecord(in.Id)
+		if err != nil {
+			return err
+		}
+		defer recordLock.Close()
+	}
+	config, template, err := loadGenerationTemplate(ctx, &in.SysGenCodes)
 	if err != nil {
 		return err
 	}
-	// 新建后必须使用真实 ID；不能继续用请求中的 0 更新状态。
-	in.SysGenCodes = saved.SysGenCodes
-	recordLock := generationLock(in.Id)
-	locked, err = recordLock.TryLock()
+	saved, err := s.saveGenConfig(ctx, &sysin.GenCodesEditInp{SysGenCodes: in.SysGenCodes}, template)
 	if err != nil {
-		return gerror.Wrap(err, "获取生成记录锁失败")
+		return err
 	}
-	if !locked {
-		return gerror.New("该配置正在生成，请稍后重试")
+	in.SysGenCodes = saved.SysGenCodes
+	if !existing {
+		recordLock, err := lockGenerationRecord(in.Id)
+		if err != nil {
+			return err
+		}
+		defer recordLock.Close()
 	}
-	defer recordLock.Close()
 
 	// 客户端超时或离开页面不能取消最后的生成结果更新。
 	buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
@@ -84,7 +107,9 @@ func (s *sSysGenCodes) build(ctx context.Context, in *sysin.GenCodesBuildInp, ex
 	}
 	var buildErr error
 	if panicErr := g.Try(buildCtx, func(ctx context.Context) {
-		buildErr = runBuildStage(ctx, in.Id, "执行代码生成", func(ctx context.Context) error { return execute(ctx, in) })
+		buildErr = runBuildStage(ctx, in.Id, "执行代码生成", func(ctx context.Context) error {
+			return s.executeBuild(ctx, in, config, template)
+		})
 	}); panicErr != nil {
 		buildErr = panicErr
 	}
@@ -104,64 +129,49 @@ func (s *sSysGenCodes) build(ctx context.Context, in *sysin.GenCodesBuildInp, ex
 		return gerror.Wrap(statusErr, "代码已生成，但结果状态保存失败，请刷新核对")
 	}
 	if err != nil {
-		g.Log().Warningf(statusCtx, "生成代码失败 id:%d err:%+v", in.Id, err)
+		g.Log().Warningf(statusCtx, "生成代码失败 id:%d", in.Id)
 		return gerror.Newf("生成未完成，可能已写入部分文件：%s", gerror.Current(err))
 	}
 	return nil
 }
 
 // executeBuild 各数据库共用文件发布流程，菜单按配置 ID 在事务内导入。
-func (s *sSysGenCodes) executeBuild(ctx context.Context, in *sysin.GenCodesBuildInp) error {
-	if in.GenType != consts.GenCodesTypeCurd && in.GenType != consts.GenCodesTypeTree {
+func (s *sSysGenCodes) executeBuild(ctx context.Context, in *sysin.GenCodesBuildInp, config *model.GenerateConfig, template *model.GenerateAppCrudTemplate) error {
+	if template == nil {
 		return hggen.Build(ctx, in)
-	}
-	if err := bindAddonMenuParent(ctx, &in.SysGenCodes); err != nil {
-		return err
-	}
-	config, err := s.loadBuildConfig(ctx, in)
-	if err != nil {
-		return err
 	}
 	manifest, err := loadBuildArtifacts(in.Id)
 	if err != nil {
 		return err
 	}
-	buildInput := &views.CurdBuildInput{
-		PreviewIn: &views.CurdPreviewInput{
-			In:        &sysin.GenCodesPreviewInp{SysGenCodes: in.SysGenCodes},
-			DaoConfig: hggen.GetDaoConfig(in.DbName), Config: config,
-		},
-		BeforeEvent: views.CurdBuildEvent{"runDao": func(ctx context.Context) error {
-			return runBuildStage(ctx, in.Id, "生成 DAO", hggen.Dao)
-		}},
-		AfterEvent: views.CurdBuildEvent{"runService": func(ctx context.Context) error {
-			return runBuildStage(ctx, in.Id, "生成服务接口", func(ctx context.Context) error {
-				return s.generateBuildServices(ctx, &in.SysGenCodes, *config.Application.Crud.Templates[in.GenTemplate], false, manifest)
-			})
-		}},
-	}
 	var preview *sysin.GenCodesPreviewModel
 	if err = runBuildStage(ctx, in.Id, "生成预览", func(ctx context.Context) error {
 		var previewErr error
-		preview, previewErr = views.Curd.DoPreview(ctx, buildInput.PreviewIn)
+		preview, previewErr = views.Curd.DoPreview(ctx, &views.CurdPreviewInput{
+			In:        &sysin.GenCodesPreviewInp{SysGenCodes: in.SysGenCodes},
+			DaoConfig: hggen.GetDaoConfig(in.DbName), Config: config,
+		})
 		return previewErr
 	}); err != nil {
 		return err
 	}
+	autoOps := in.Options.Get("autoOps").Strings()
 	before := func(ctx context.Context) error {
-		if gstr.InArray(in.Options.Get("autoOps").Strings(), "runDao") {
-			return buildInput.BeforeEvent["runDao"](ctx)
+		if gstr.InArray(autoOps, "runDao") {
+			return runBuildStage(ctx, in.Id, "生成 DAO", hggen.Dao)
 		}
 		return nil
 	}
 	after := func(ctx context.Context) error {
-		if gstr.InArray(in.Options.Get("autoOps").Strings(), "runService") {
-			return buildInput.AfterEvent["runService"](ctx)
+		if gstr.InArray(autoOps, "runService") {
+			return runBuildStage(ctx, in.Id, "生成服务接口", func(ctx context.Context) error {
+				return s.generateBuildServices(ctx, &in.SysGenCodes, *template, false, manifest)
+			})
 		}
 		return nil
 	}
 	scope := ""
-	if config.Application.Crud.Templates[in.GenTemplate].IsAddon {
+	if template.IsAddon {
 		scope = in.AddonName
 	}
 	return s.publishBuildPreview(ctx, manifest, preview, scope, before, after)
@@ -235,6 +245,16 @@ func shouldWriteBuildFile(file *sysin.GenFile) bool {
 
 // inspectBuild 同时返回执行结果和清理权限，历史记录的候选路径仅供核对。
 func (s *sSysGenCodes) inspectBuild(ctx context.Context, row *sysin.GenCodesViewModel) error {
+	return s.inspectBuildWithRefresh(ctx, row, true)
+}
+
+// inspectBuildSummary 核验列表行。列表查询已经拿到了配置记录，持有记录锁后无需再次读取同一行；
+// 删除和详情仍通过 inspectBuild 强制刷新，避免把列表快照当成清理依据。
+func (s *sSysGenCodes) inspectBuildSummary(ctx context.Context, row *sysin.GenCodesViewModel) error {
+	return s.inspectBuildWithRefresh(ctx, row, false)
+}
+
+func (s *sSysGenCodes) inspectBuildWithRefresh(ctx context.Context, row *sysin.GenCodesViewModel, refresh bool) error {
 	row.GenCodesBuildInfo = sysin.GenCodesBuildInfo{ModifiedFiles: []sysin.GenCodesModifiedFile{}}
 	lock := generationLock(row.Id)
 	locked, err := lock.TryLock()
@@ -250,10 +270,10 @@ func (s *sSysGenCodes) inspectBuild(ctx context.Context, row *sysin.GenCodesView
 		return nil
 	}
 	defer lock.Close()
-	return s.inspectLockedBuild(ctx, row)
+	return s.inspectLockedBuild(ctx, row, refresh)
 }
 
-func (s *sSysGenCodes) inspectLockedBuild(ctx context.Context, row *sysin.GenCodesViewModel) error {
+func (s *sSysGenCodes) inspectLockedBuild(ctx context.Context, row *sysin.GenCodesViewModel, refresh bool) error {
 	defer func() {
 		row.BuildStatusLabel = consts.GenCodesStatusNameMap[row.Status]
 		if row.Status == consts.GenCodesStatusRunning && !row.Building {
@@ -265,15 +285,19 @@ func (s *sSysGenCodes) inspectLockedBuild(ctx context.Context, row *sysin.GenCod
 			}
 		}
 	}()
-	// 首次查询可能发生在编辑或生成前，持锁后重新读取记录。
-	var latest entity.SysGenCodes
-	if err := dao.SysGenCodes.Ctx(ctx).Where(dao.SysGenCodes.Columns().Id, row.Id).Scan(&latest); err != nil {
-		return err
-	}
-	if latest.Id == 0 {
+	if refresh {
+		// 详情、删除和其他单条操作必须持锁后重新读取记录。
+		var latest entity.SysGenCodes
+		if err := dao.SysGenCodes.Ctx(ctx).Where(dao.SysGenCodes.Columns().Id, row.Id).Scan(&latest); err != nil {
+			return err
+		}
+		if latest.Id == 0 {
+			return gerror.New("生成配置不存在")
+		}
+		row.SysGenCodes = latest
+	} else if row.Id <= 0 {
 		return gerror.New("生成配置不存在")
 	}
-	row.SysGenCodes = latest
 	if row.Status == consts.GenCodesStatusRunning {
 		// 锁只能判断当前任务是否仍被观察到，不能证明上次执行失败。
 		// 热重启和并发查询期间保持查询只读，终态仅由生成任务写入。
@@ -307,7 +331,7 @@ func (s *sSysGenCodes) inspectLockedBuild(ctx context.Context, row *sysin.GenCod
 		row.CleanupMessage = "此生成类型不支持自动清理产物"
 		return nil
 	}
-	paths, _, err := s.getBuildFiles(ctx, &row.SysGenCodes)
+	paths, err := s.getBuildFiles(ctx, &row.SysGenCodes)
 	if err != nil {
 		row.BuildMessage = gerror.Current(err).Error()
 		row.CleanupMessage = "无法核实生成目录：" + row.BuildMessage
@@ -352,15 +376,17 @@ func (s *sSysGenCodes) inspectLockedBuild(ctx context.Context, row *sysin.GenCod
 	return nil
 }
 
-func (s *sSysGenCodes) loadBuildConfig(ctx context.Context, in *sysin.GenCodesBuildInp) (*model.GenerateConfig, error) {
+func loadGenerationTemplate(ctx context.Context, record *entity.SysGenCodes) (*model.GenerateConfig, *model.GenerateAppCrudTemplate, error) {
+	if record.GenType != consts.GenCodesTypeCurd && record.GenType != consts.GenCodesTypeTree {
+		return nil, nil, nil
+	}
 	config, err := service.SysConfig().GetLoadGenerate(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, gerror.Wrap(err, "加载生成配置失败")
 	}
-	if config == nil || in.GenTemplate < 0 || in.GenTemplate >= len(config.Application.Crud.Templates) || config.Application.Crud.Templates[in.GenTemplate] == nil {
-		return nil, gerror.New("生成模板不存在")
+	index := record.GenTemplate
+	if config == nil || index < 0 || index >= len(config.Application.Crud.Templates) || config.Application.Crud.Templates[index] == nil {
+		return nil, nil, gerror.New("生成模板不存在")
 	}
-	// 保持实体名规范与预览一致。
-	in.VarName = gstr.UcFirst(in.VarName)
-	return config, nil
+	return config, config.Application.Crud.Templates[index], nil
 }

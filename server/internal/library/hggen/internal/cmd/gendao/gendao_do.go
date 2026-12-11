@@ -10,7 +10,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/os/gview"
@@ -18,33 +17,28 @@ import (
 	"github.com/gogf/gf/v2/text/gstr"
 
 	"hotgo/internal/library/hggen/internal/consts"
-	"hotgo/internal/library/hggen/internal/utility/mlog"
-	"hotgo/internal/library/hggen/internal/utility/utils"
 )
 
-func generateDo(ctx context.Context, in CGenDaoInternalInput) {
+func generateDo(ctx context.Context, in CGenDaoInternalInput) error {
 	var dirPathDo = filepath.FromSlash(gfile.Join(in.Path, in.DoPath))
 	in.genItems.AppendDirPath(dirPathDo)
 	in.NoJsonTag = true
 	in.DescriptionTag = false
 	in.NoModelComment = false
-	// Model content.
 	for i, tableName := range in.TableNames {
-		fieldMap, err := in.DB.TableFields(ctx, tableName)
+		newTableName := in.NewTableNames[i]
+		doFilePath := gfile.Join(dirPathDo, gstr.CaseSnake(newTableName)+".go")
+		structName := formatFieldName(newTableName, FieldNameCaseCamel)
+		structDefinition, _, err := generateStructDefinition(ctx, generateStructDefinitionInput{
+			CGenDaoInternalInput: in,
+			TableName:            tableName,
+			StructName:           structName,
+			FieldMap:             in.tableFields[tableName],
+			IsDo:                 true,
+		})
 		if err != nil {
-			mlog.Fatalf("fetching tables fields failed for table '%s':\n%v", tableName, err)
+			return err
 		}
-		var (
-			newTableName        = in.NewTableNames[i]
-			doFilePath          = gfile.Join(dirPathDo, gstr.CaseSnake(newTableName)+".go")
-			structDefinition, _ = generateStructDefinition(ctx, generateStructDefinitionInput{
-				CGenDaoInternalInput: in,
-				TableName:            tableName,
-				StructName:           formatFieldName(newTableName, FieldNameCaseCamel),
-				FieldMap:             fieldMap,
-				IsDo:                 true,
-			})
-		)
 		// replace all types to any.
 		structDefinition, _ = gregex.ReplaceStringFuncMatch(
 			"([A-Z]\\w*?)\\s+([\\w\\*\\.]+?)\\s+(//)",
@@ -57,36 +51,30 @@ func generateDo(ctx context.Context, in CGenDaoInternalInput) {
 				return match[0]
 			},
 		)
-		modelContent := generateDoContent(
-			ctx,
-			in,
-			tableName,
-			formatFieldName(newTableName, FieldNameCaseCamel),
-			structDefinition,
-		)
-		in.genItems.AppendGeneratedFilePath(doFilePath)
-		err = gfile.PutContents(doFilePath, strings.TrimSpace(modelContent))
+		modelContent, err := generateDoContent(ctx, in, tableName, structName, structDefinition)
 		if err != nil {
-			mlog.Fatalf(`writing content to "%s" failed: %v`, doFilePath, err)
-		} else {
-			utils.GoFmt(doFilePath)
-			mlog.Print("generated:", gfile.RealPath(doFilePath))
+			return err
+		}
+		in.genItems.AppendGeneratedFilePath(doFilePath)
+		if err := writeGeneratedSource(doFilePath, modelContent); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 func generateDoContent(
 	ctx context.Context, in CGenDaoInternalInput, tableName, tableNameCamelCase, structDefine string,
-) string {
-	var (
-		tplContent = getTemplateFromPathOrDefault(
-			in.TplDaoDoPath, consts.TemplateGenDaoDoContent,
-		)
-	)
+) (string, error) {
+	packageImports, err := getImportPartContent(ctx, structDefine, true, nil)
+	if err != nil {
+		return "", fmt.Errorf("prepare DO imports for %q: %w", tableName, err)
+	}
+	tplContent := getTemplateFromPathOrDefault(in.TplDaoDoPath, consts.TemplateGenDaoDoContent)
 	tplView.ClearAssigns()
 	tplView.Assigns(gview.Params{
 		tplVarTableName:          tableName,
-		tplVarPackageImports:     getImportPartContent(ctx, structDefine, true, nil),
+		tplVarPackageImports:     packageImports,
 		tplVarTableNameCamelCase: tableNameCamelCase,
 		tplVarStructDefine:       structDefine,
 		tplVarPackageName:        filepath.Base(in.DoPath),
@@ -94,7 +82,7 @@ func generateDoContent(
 	assignDefaultVar(tplView, in)
 	doContent, err := tplView.ParseContent(ctx, tplContent)
 	if err != nil {
-		mlog.Fatalf("parsing template content failed: %v", err)
+		return "", fmt.Errorf("render DO template for %q: %w", tableName, err)
 	}
-	return doContent
+	return doContent, nil
 }
