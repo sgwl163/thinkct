@@ -70,7 +70,10 @@ func generateTableSingle(ctx context.Context, in generateTableSingleInput) error
 	if !in.OverwriteDao && gfile.Exists(path) {
 		return nil
 	}
-	tplContent := getTemplateFromPathOrDefault(in.TplDaoTablePath, consts.TemplateGenTableContent)
+	tplContent, err := loadTemplate(in.TplDaoTablePath, consts.TemplateGenTableContent)
+	if err != nil {
+		return err
+	}
 	tplView.ClearAssigns()
 	tplView.Assigns(gview.Params{
 		tplVarGroupName:          in.Group,

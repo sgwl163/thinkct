@@ -8,11 +8,17 @@
             重新加载
           </n-button>
         </n-alert>
+        <n-alert v-if="loaded && !metadataReady" type="warning" class="build-message">
+          {{ metadataError || '正在加载关联表字段，加载完成前不能预览、生成或保存。' }}
+          <n-button class="ml-2" size="small" :loading="show" @click="reloadMetadata">
+            重试字段加载
+          </n-button>
+        </n-alert>
         <n-tabs
           v-if="loaded"
           type="card"
           class="card-tabs"
-          :default-value="value"
+          :value="value"
           animated
           tab-style="min-width: 80px;"
           style="margin: 0 -4px"
@@ -24,7 +30,12 @@
         >
           <n-tab-pane v-for="panel in panels" :key="panel" :name="panel">
             <template v-if="panel === '基本信息'">
-              <BaseInfo v-model:value="genInfo" :selectList="selectList" />
+              <BaseInfo
+                ref="baseInfoRef"
+                v-model:value="genInfo"
+                :selectList="selectList"
+                @metadata-ready="handleMetadataReady"
+              />
             </template>
 
             <template v-if="panel === '主表字段'">
@@ -52,15 +63,23 @@
               >
               <n-button
                 type="primary"
-                :disabled="formBtnLoading"
+                :disabled="formBtnLoading || !metadataReady"
                 :loading="formBtnPreviewLoading"
                 @click="preview"
                 >预览代码</n-button
               >
-              <n-button type="success" :loading="formBtnLoading" @click="submitBuild"
+              <n-button
+                type="success"
+                :loading="formBtnLoading"
+                :disabled="!metadataReady"
+                @click="submitBuild"
                 >提交生成</n-button
               >
-              <n-button type="info" dashed :disabled="formBtnLoading" @click="submitSave"
+              <n-button
+                type="info"
+                dashed
+                :disabled="formBtnLoading || !metadataReady"
+                @click="submitSave"
                 >仅保存配置</n-button
               >
             </n-space>
@@ -93,12 +112,13 @@
 
 <script lang="ts" setup>
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
+  import type { ComponentPublicInstance } from 'vue';
   import { useRouter } from 'vue-router';
   import { useDialog, useMessage, useNotification } from 'naive-ui';
   import BaseInfo from './components/BaseInfo.vue';
   import EditMasterCell from './components/EditMasterCell.vue';
   import EditSlaveCell from './components/EditSlaveCell.vue';
-  import { Selects, View, Preview, Build, Edit } from '@/api/develop/code';
+  import { Selects, View, Preview, Build, EditRaw } from '@/api/develop/code';
   import { selectListObj, newState, formatColumns } from '@/views/develop/code/components/model';
   import PreviewTab from '@/views/develop/code/components/PreviewTab.vue';
   import { isJsonString } from '@/utils/is';
@@ -116,6 +136,9 @@
   const message = useMessage();
   const selectList = ref<any>(selectListObj);
   const genInfo = ref(newState(null));
+  const baseInfoRef = ref<ComponentPublicInstance & { reloadOptions?: () => void }>();
+  const metadataReady = ref(false);
+  const metadataError = ref('');
   const tabsRef = ref();
   const value = ref('基本信息');
   const panels = ref(['基本信息', '主表字段']);
@@ -132,6 +155,8 @@
   let checkingBuild = false;
   let requestVersion = 0;
   let previewVersion = 0;
+  let formRevision = 0;
+  let metadataRevision = 0;
   onBeforeUnmount(() => {
     disposed = true;
     requestVersion++;
@@ -141,6 +166,39 @@
     return !disposed && id === routeGenId.value && version === requestVersion;
   }
 
+  function invalidateForm() {
+    formRevision++;
+    previewVersion++;
+  }
+
+  function handleMetadataReady(ready: boolean, error = '') {
+    metadataReady.value = ready;
+    metadataError.value = error;
+    metadataRevision++;
+  }
+
+  function handleFormChange() {
+    formRevision++;
+    previewVersion++;
+    formBtnPreviewLoading.value = false;
+  }
+
+  function ensureMetadataReady() {
+    if (metadataReady.value) return true;
+    message.warning(metadataError.value || '正在加载关联表字段，请稍后再试；加载失败时请先重试。');
+    return false;
+  }
+
+  function reloadMetadata() {
+    metadataReady.value = false;
+    metadataError.value = '';
+    baseInfoRef.value?.reloadOptions?.();
+  }
+
+  function currentFormSnapshot() {
+    return { form: newState(genInfo.value), revision: formRevision };
+  }
+
   watch(routeGenId, initialize, { immediate: true });
 
   async function initialize() {
@@ -148,6 +206,9 @@
     ++previewVersion;
     const id = routeGenId.value;
     loaded.value = false;
+    metadataReady.value = false;
+    metadataError.value = '';
+    invalidateForm();
     showModal.value = false;
     formBtnLoading.value = false;
     formBtnPreviewLoading.value = false;
@@ -221,6 +282,7 @@
     }
 
     genInfo.value = tmp;
+    formRevision++;
     buildMessage.value = tmp.buildMessage || '';
   }
 
@@ -238,30 +300,45 @@
     buildMessage.value = result.buildMessage || '';
   }
 
-  watch(
-    [() => genInfo.value.genType, () => genInfo.value.options?.join],
-    ([genType, join]) => {
-      if (genType >= 10 && genType < 20) {
-        handleAdd('主表字段');
-      } else {
-        handleClose('主表字段');
-      }
-
-      slavePanels.value = [];
-      slaveMap.value = {};
-      for (const item of Array.isArray(join) ? join : []) {
-        if (item?.uuid && item.alias) {
-          handleSlaveAdd('关联表[ ' + item.alias + ' ]', item);
-        }
-      }
-    },
-    {
-      deep: true, // 是否深度监听
-    }
+  const formStructure = computed(() =>
+    JSON.stringify({
+      genType: genInfo.value.genType,
+      dbName: genInfo.value.dbName,
+      tableName: genInfo.value.tableName,
+      join: (Array.isArray(genInfo.value.options?.join) ? genInfo.value.options.join : []).map(
+        (item) => ({ uuid: item?.uuid, linkTable: item?.linkTable, alias: item?.alias })
+      ),
+    })
   );
 
-  function updateTabs(value: string | number) {
-    console.log('value:' + value);
+  watch(formStructure, (_, previous) => {
+    if (previous === undefined) return;
+    invalidateForm();
+    const genType = genInfo.value.genType;
+    const join = genInfo.value.options?.join;
+    if (genType >= 10 && genType < 20) {
+      handleAdd('主表字段');
+    } else {
+      handleClose('主表字段');
+    }
+
+    const previousValue = value.value;
+    slavePanels.value = [];
+    slaveMap.value = {};
+    for (const item of Array.isArray(join) ? join : []) {
+      if (item?.uuid && item.alias) {
+        handleSlaveAdd('关联表[ ' + item.alias + ' ]', item);
+      }
+    }
+    if (![...panels.value, ...slavePanels.value].includes(previousValue)) {
+      value.value = panels.value[0] || '基本信息';
+    }
+    metadataReady.value = false;
+  });
+  watch(genInfo, handleFormChange, { deep: true });
+
+  function updateTabs(tabValue: string | number) {
+    value.value = String(tabValue);
   }
 
   function handleAdd(name: string) {
@@ -284,34 +361,49 @@
     if (!~nameIndex) return;
     panels.value.splice(nameIndex, 1);
     if (name === value.value) {
-      value.value = panels.value[Math.min(nameIndex, panels.value.length - 1)];
+      value.value = panels.value[Math.min(nameIndex, panels.value.length - 1)] || '基本信息';
     }
   }
 
+  function metadataIsCurrent(revision: number) {
+    return revision === metadataRevision && metadataReady.value;
+  }
+
   async function preview() {
-    if (formBtnPreviewLoading.value || formBtnLoading.value || !loaded.value) return;
+    if (
+      formBtnPreviewLoading.value ||
+      formBtnLoading.value ||
+      !loaded.value ||
+      !ensureMetadataReady()
+    )
+      return;
     const id = routeGenId.value;
     const version = requestVersion;
+    const { form, revision } = currentFormSnapshot();
+    const previewMetadataRevision = metadataRevision;
     const previewRequest = ++previewVersion;
-    const form = genInfo.value;
-    const isCurrentPreview = () => isCurrent(id, version) && previewRequest === previewVersion;
+    const isCurrentPreview = () =>
+      isCurrent(id, version) &&
+      previewRequest === previewVersion &&
+      revision === formRevision &&
+      metadataIsCurrent(previewMetadataRevision);
     formBtnPreviewLoading.value = true;
     try {
       const res = await Preview(form, { isShowErrorMessage: false });
-      if (!isCurrentPreview() || genInfo.value !== form) return;
+      if (!isCurrentPreview()) return;
       previewModel.value = res;
       showModal.value = true;
     } catch (error: any) {
-      if (isCurrentPreview() && genInfo.value === form) {
+      if (isCurrentPreview()) {
         message.error(`预览代码失败：${error?.message || '服务暂时不可用'}`);
       }
     } finally {
-      if (isCurrentPreview()) formBtnPreviewLoading.value = false;
+      if (previewRequest === previewVersion) formBtnPreviewLoading.value = false;
     }
   }
 
   function submitBuild() {
-    if (formBtnLoading.value || !loaded.value) return;
+    if (formBtnLoading.value || !loaded.value || !ensureMetadataReady()) return;
     const id = routeGenId.value;
     const version = requestVersion;
     dialog.info({
@@ -327,15 +419,18 @@
   }
 
   async function runBuild(id: number, version: number) {
-    if (formBtnLoading.value || !isCurrent(id, version)) return;
+    if (formBtnLoading.value || !isCurrent(id, version) || !ensureMetadataReady()) return;
+    const { form, revision } = currentFormSnapshot();
+    const buildRevision = metadataRevision;
     formBtnLoading.value = true;
     ++previewVersion;
     formBtnPreviewLoading.value = false;
     showModal.value = false;
     buildMessage.value = '正在生成代码，请等待完成。使用热编译时服务可能重新加载，请勿重复提交。';
     try {
-      const result = await Build(genInfo.value);
-      if (!isCurrent(id, version)) return;
+      const result = await Build(form);
+      if (!isCurrent(id, version) || revision !== formRevision || !metadataIsCurrent(buildRevision))
+        return;
       if (!result || typeof result.code !== 'number') {
         throw new Error('生成响应无效，正在核对后台结果');
       }
@@ -368,7 +463,7 @@
   }
 
   function submitSave() {
-    if (formBtnLoading.value || !loaded.value) return;
+    if (formBtnLoading.value || !loaded.value || !ensureMetadataReady()) return;
     const id = routeGenId.value;
     const version = requestVersion;
     dialog.info({
@@ -380,22 +475,51 @@
     });
   }
 
+  function isBusinessRejection(error: any) {
+    return typeof error?.code === 'number' && error.code !== ResultEnum.TIMEOUT;
+  }
+
   async function save(id: number, version: number) {
-    if (formBtnLoading.value || !isCurrent(id, version)) return;
+    if (formBtnLoading.value || !isCurrent(id, version) || !ensureMetadataReady()) return;
+    const { form, revision } = currentFormSnapshot();
+    const saveMetadataRevision = metadataRevision;
     formBtnLoading.value = true;
     ++previewVersion;
     formBtnPreviewLoading.value = false;
-    let saved = false;
     try {
-      await Edit(genInfo.value, { isShowErrorMessage: false });
-      saved = true;
-      if (!isCurrent(id, version)) return;
-      await getGenInfo(id, version);
-      if (isCurrent(id, version)) message.success('生成配置已保存');
+      const result = await EditRaw(form);
+      if (!result || typeof result.code !== 'number') {
+        throw new Error('保存响应无效，正在核对后台结果');
+      }
+      if (result.code !== ResultEnum.SUCCESS) {
+        const rejection = new Error(result.message || '后台拒绝了本次配置');
+        Object.assign(rejection, { code: result.code });
+        throw rejection;
+      }
+      if (
+        !isCurrent(id, version) ||
+        revision !== formRevision ||
+        !metadataIsCurrent(saveMetadataRevision)
+      )
+        return;
+      try {
+        await getGenInfo(id, version);
+        if (isCurrent(id, version)) message.success('生成配置已保存');
+      } catch {
+        if (isCurrent(id, version)) {
+          buildMessage.value =
+            '配置已保存，但详情刷新失败，请稍后刷新页面核对最新配置；不要重复保存。';
+          message.warning(buildMessage.value);
+        }
+      }
     } catch (error: any) {
-      if (isCurrent(id, version)) {
-        const title = saved ? '生成配置已保存，但详情刷新失败' : '保存生成配置失败';
-        message.error(`${title}：${error?.message || '服务暂时不可用'}`);
+      if (!isCurrent(id, version)) return;
+      if (isBusinessRejection(error)) {
+        message.error(`保存生成配置失败：${error?.message || '后台拒绝了本次配置'}`);
+      } else {
+        buildMessage.value =
+          '保存请求结果未知：连接可能在后台写入后中断，请稍后刷新详情核对，不要重复保存。';
+        message.warning(buildMessage.value);
       }
     } finally {
       if (isCurrent(id, version) && !checkingBuild) formBtnLoading.value = false;

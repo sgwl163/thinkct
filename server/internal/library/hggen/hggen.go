@@ -42,7 +42,10 @@ func Dao(ctx context.Context) (err error) {
 			return gerror.New("读取 DAO 生成配置失败")
 		}
 		oldPath := inp.Path
-		inp.ImportPrefix = utils.GetImportPath(inp.Path)
+		inp.ImportPrefix, err = gendao.GoImportPath(oldPath)
+		if err != nil {
+			return err
+		}
 		inp.Path = tempPathPrefix + "/" + inp.Path
 
 		if err = gfile.RemoveAll(inp.Path); err != nil {

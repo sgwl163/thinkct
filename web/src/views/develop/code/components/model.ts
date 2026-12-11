@@ -15,6 +15,7 @@ export interface joinAttr {
   linkMode: number;
   field: string;
   masterField: string;
+  daoName: string;
   columns: any;
 }
 

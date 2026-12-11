@@ -20,6 +20,7 @@ import (
 	"github.com/olekukonko/tablewriter/renderer"
 	"github.com/olekukonko/tablewriter/tw"
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
 	"golang.org/x/tools/imports"
 
 	"github.com/gogf/gf/v2/container/garray"
@@ -318,18 +319,18 @@ func GoImportPath(dir string) (string, error) {
 		modPath := filepath.Join(parent, "go.mod")
 		contents, err := os.ReadFile(modPath)
 		if err == nil {
-			module := modfile.ModulePath(contents)
-			if module == "" {
-				return "", fmt.Errorf("missing or invalid module directive in %q", modPath)
+			modulePath := modfile.ModulePath(contents)
+			if err := module.CheckImportPath(modulePath); err != nil {
+				return "", fmt.Errorf("missing or invalid module directive in %q: %w", modPath, err)
 			}
 			suffix, err := filepath.Rel(parent, absDir)
 			if err != nil {
 				return "", fmt.Errorf("resolve DAO import path: %w", err)
 			}
 			if suffix == "." {
-				return module, nil
+				return modulePath, nil
 			}
-			return module + "/" + filepath.ToSlash(suffix), nil
+			return modulePath + "/" + filepath.ToSlash(suffix), nil
 		}
 		if !errors.Is(err, os.ErrNotExist) {
 			return "", fmt.Errorf("read go.mod: %w", err)
@@ -447,11 +448,16 @@ func sortFieldKeyForDao(fieldMap map[string]*gdb.TableField) []string {
 	return result
 }
 
-func getTemplateFromPathOrDefault(filePath string, def string) string {
-	if filePath != "" {
-		if contents := gfile.GetContents(filePath); contents != "" {
-			return contents
-		}
+func loadTemplate(filePath, defaultContent string) (string, error) {
+	if filePath == "" {
+		return defaultContent, nil
 	}
-	return def
+	contents, err := os.ReadFile(filePath)
+	if err != nil {
+		return "", fmt.Errorf("read DAO template: %w", err)
+	}
+	if len(contents) == 0 {
+		return "", fmt.Errorf("DAO template %q is empty", filePath)
+	}
+	return string(contents), nil
 }

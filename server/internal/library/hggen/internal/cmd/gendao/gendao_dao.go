@@ -118,7 +118,10 @@ func generateDaoIndex(ctx context.Context, in generateDaoIndexInput) error {
 	if !in.OverwriteDao && gfile.Exists(path) {
 		return nil
 	}
-	tplContent := getTemplateFromPathOrDefault(in.TplDaoIndexPath, consts.TemplateGenDaoIndexContent)
+	tplContent, err := loadTemplate(in.TplDaoIndexPath, consts.TemplateGenDaoIndexContent)
+	if err != nil {
+		return err
+	}
 	tplView.ClearAssigns()
 	tplView.Assigns(gview.Params{
 		tplVarTableSharding:           in.IsSharding,
@@ -147,7 +150,10 @@ type generateDaoInternalInput struct {
 
 func generateDaoInternal(ctx context.Context, in generateDaoInternalInput) error {
 	removeFieldPrefixArray := gstr.SplitAndTrim(in.RemoveFieldPrefix, ",")
-	tplContent := getTemplateFromPathOrDefault(in.TplDaoInternalPath, consts.TemplateGenDaoInternalContent)
+	tplContent, err := loadTemplate(in.TplDaoInternalPath, consts.TemplateGenDaoInternalContent)
+	if err != nil {
+		return err
+	}
 	tplView.ClearAssigns()
 	tplView.Assigns(gview.Params{
 		tplVarImportPrefix:            in.ImportPrefix,

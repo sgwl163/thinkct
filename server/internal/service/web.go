@@ -135,6 +135,26 @@ type (
 		// Status 更新标签管理状态
 		Status(ctx context.Context, in *webin.TagsStatusInp) (err error)
 	}
+	IWebTestCategorytt interface {
+		// Model 测试分类ORM模型
+		Model(ctx context.Context, option ...*handler.Option) *gdb.Model
+		// List 获取测试分类列表
+		List(ctx context.Context, in *webin.TestCategoryttListInp) (list []*webin.TestCategoryttListModel, totalCount int, err error)
+		// Export 导出测试分类
+		Export(ctx context.Context, in *webin.TestCategoryttListInp) (err error)
+		// Edit 修改/新增测试分类
+		Edit(ctx context.Context, in *webin.TestCategoryttEditInp) (err error)
+		// Delete 删除测试分类
+		Delete(ctx context.Context, in *webin.TestCategoryttDeleteInp) (err error)
+		// MaxSort 获取测试分类最大排序
+		MaxSort(ctx context.Context, in *webin.TestCategoryttMaxSortInp) (res *webin.TestCategoryttMaxSortModel, err error)
+		// View 获取测试分类指定信息
+		View(ctx context.Context, in *webin.TestCategoryttViewInp) (res *webin.TestCategoryttViewModel, err error)
+		// Status 更新测试分类状态
+		Status(ctx context.Context, in *webin.TestCategoryttStatusInp) (err error)
+		// TreeOption 获取测试分类关系树选项
+		TreeOption(ctx context.Context) (nodes []tree.Node, err error)
+	}
 	IWebWebCarousel interface {
 		// Model 站点轮播ORM模型
 		Model(ctx context.Context, option ...*handler.Option) *gdb.Model
@@ -156,14 +176,15 @@ type (
 )
 
 var (
-	localWebArticle     IWebArticle
-	localWebChannel     IWebChannel
-	localWebFeedback    IWebFeedback
-	localWebLinks       IWebLinks
-	localWebNavMenu     IWebNavMenu
-	localWebProducts    IWebProducts
-	localWebTags        IWebTags
-	localWebWebCarousel IWebWebCarousel
+	localWebArticle        IWebArticle
+	localWebChannel        IWebChannel
+	localWebFeedback       IWebFeedback
+	localWebLinks          IWebLinks
+	localWebNavMenu        IWebNavMenu
+	localWebProducts       IWebProducts
+	localWebTags           IWebTags
+	localWebTestCategorytt IWebTestCategorytt
+	localWebWebCarousel    IWebWebCarousel
 )
 
 func WebArticle() IWebArticle {
@@ -241,6 +262,17 @@ func WebTags() IWebTags {
 
 func RegisterWebTags(i IWebTags) {
 	localWebTags = i
+}
+
+func WebTestCategorytt() IWebTestCategorytt {
+	if localWebTestCategorytt == nil {
+		panic("implement not found for interface IWebTestCategorytt, forgot register?")
+	}
+	return localWebTestCategorytt
+}
+
+func RegisterWebTestCategorytt(i IWebTestCategorytt) {
+	localWebTestCategorytt = i
 }
 
 func WebWebCarousel() IWebWebCarousel {

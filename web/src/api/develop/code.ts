@@ -51,6 +51,17 @@ export function Edit(params, options?: RequestOptions) {
   );
 }
 
+export function EditRaw(params) {
+  return http.request(
+    {
+      url: '/genCodes/edit',
+      method: 'POST',
+      params,
+    },
+    { isTransformResponse: false, isShowErrorMessage: false }
+  );
+}
+
 export function Status(params) {
   return http.request({
     url: '/genCodes/status',

@@ -70,7 +70,10 @@ func generateDoContent(
 	if err != nil {
 		return "", fmt.Errorf("prepare DO imports for %q: %w", tableName, err)
 	}
-	tplContent := getTemplateFromPathOrDefault(in.TplDaoDoPath, consts.TemplateGenDaoDoContent)
+	tplContent, err := loadTemplate(in.TplDaoDoPath, consts.TemplateGenDaoDoContent)
+	if err != nil {
+		return "", err
+	}
 	tplView.ClearAssigns()
 	tplView.Assigns(gview.Params{
 		tplVarTableName:          tableName,

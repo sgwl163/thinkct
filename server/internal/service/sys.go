@@ -234,7 +234,7 @@ type (
 		// DAO 和 service 文件由多个生成记录共享，只会在删除 logic 文件后重新生成 service 内容。
 		DeleteBuild(ctx context.Context, in *sysin.GenCodesDeleteBuildInp) (*sysin.GenCodesDeleteBuildModel, error)
 		// Edit 修改/新增
-		Edit(ctx context.Context, in *sysin.GenCodesEditInp) (res *sysin.GenCodesEditModel, err error)
+		Edit(ctx context.Context, in *sysin.GenCodesEditInp) (*sysin.GenCodesEditModel, error)
 		// Status 更新生成状态，事务提交成功后才允许向调用方报告完成。
 		Status(ctx context.Context, in *sysin.GenCodesStatusInp) (err error)
 		// MaxSort 最大排序
@@ -252,8 +252,8 @@ type (
 		// ColumnList 表字段列表
 		ColumnList(ctx context.Context, in *sysin.GenCodesColumnListInp) (res []*sysin.GenCodesColumnListModel, err error)
 		// Preview 生成预览
-		Preview(ctx context.Context, in *sysin.GenCodesPreviewInp) (res *sysin.GenCodesPreviewModel, err error)
-		// Build 提交生成
+		Preview(ctx context.Context, in *sysin.GenCodesPreviewInp) (*sysin.GenCodesPreviewModel, error)
+		// Build 提交生成。
 		Build(ctx context.Context, in *sysin.GenCodesBuildInp) (err error)
 	}
 	ISysLog interface {

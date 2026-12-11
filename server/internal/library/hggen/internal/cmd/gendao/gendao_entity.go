@@ -49,11 +49,14 @@ func generateEntity(ctx context.Context, in CGenDaoInternalInput) error {
 func generateEntityContent(
 	ctx context.Context, in CGenDaoInternalInput, tableName, tableNameCamelCase, structDefine string, appendImports []string,
 ) (string, error) {
+	tplContent, err := loadTemplate(in.TplDaoEntityPath, consts.TemplateGenDaoEntityContent)
+	if err != nil {
+		return "", err
+	}
 	packageImports, err := getImportPartContent(ctx, structDefine, false, appendImports)
 	if err != nil {
 		return "", fmt.Errorf("prepare entity imports for %q: %w", tableName, err)
 	}
-	tplContent := getTemplateFromPathOrDefault(in.TplDaoEntityPath, consts.TemplateGenDaoEntityContent)
 	tplView.ClearAssigns()
 	tplView.Assigns(gview.Params{
 		tplVarTableName:          tableName,

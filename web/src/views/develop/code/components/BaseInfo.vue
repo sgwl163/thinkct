@@ -395,8 +395,8 @@
 <script lang="ts" setup>
   import { onBeforeUnmount, reactive, ref, computed, watch } from 'vue';
   import type { FormInst, SelectOption } from 'naive-ui';
-  import { newState, selectListObj, type joinAttr } from './model';
-  import { TableSelect, ColumnSelect } from '@/api/develop/code';
+  import { mergeColumns, newState, selectListObj, type joinAttr } from './model';
+  import { ColumnList, TableSelect, ColumnSelect } from '@/api/develop/code';
   import { getRandomString } from '@/utils/charset';
   import IconSelector from '@/components/IconSelector/index.vue';
   import { QuestionCircleOutlined } from '@vicons/antd';
@@ -407,6 +407,7 @@
 
   const quietRequest = { isShowErrorMessage: false };
   const maxLinkRequests = 3;
+  const emit = defineEmits(['update:value', 'metadata-ready']);
   const formRef = ref<FormInst | null>(null);
   const menuModalRef = ref();
   const setFuncDictRef = ref();
@@ -424,6 +425,7 @@
   let tablesVersion = 0;
   let columnsVersion = 0;
   let menuVersion = 0;
+  let metadataVersion = 0;
   let disposed = false;
 
   interface LinkColumns {
@@ -434,8 +436,6 @@
 
   const rootMenu = { id: 0, key: 0, label: '根目录', pid: 0, title: '根目录', type: 1 };
   const optionMenuTree = ref([rootMenu]);
-
-  const emit = defineEmits(['update:value']);
 
   interface Props {
     value?: any;
@@ -463,7 +463,7 @@
   }));
   const joins = computed<joinAttr[]>(() => (formValue.value.options?.join ?? []).filter(Boolean));
   const linkTargets = computed(() =>
-    joins.value.map((join) => ({ join, uuid: join.uuid, table: join.linkTable }))
+    joins.value.map((join) => ({ join, uuid: join.uuid, table: join.linkTable, alias: join.alias }))
   );
   const linkTablesOption = computed(() => {
     const selected = new Set(joins.value.map((join) => join.linkTable));
@@ -478,6 +478,30 @@
       error ||
       (Object.values(linkColumns).some((state) => state.error) ? '部分关联表字段加载失败' : '')
     );
+  });
+
+  const metadataState = computed(() => {
+    const needsMain = formValue.value.genType >= 10 && formValue.value.genType < 20;
+    const mainReady =
+      !needsMain ||
+      (!columnsLoading.value && !columnsError.value && columnsOption.value.length > 0);
+    const linksReady = joins.value.every((join) => {
+      const state = linkColumns[join.uuid];
+      return Boolean(
+        join.linkTable &&
+        join.alias &&
+        state &&
+        !state.loading &&
+        !state.error &&
+        state.options.length &&
+        Array.isArray(join.columns) &&
+        join.columns.length
+      );
+    });
+    return {
+      ready: mainReady && linksReady,
+      error: loadError.value,
+    };
   });
 
   watch(
@@ -509,7 +533,8 @@
         if (
           context === previousContext &&
           old?.join === target.join &&
-          old.table === target.table
+          old.table === target.table &&
+          old.alias === target.alias
         ) {
           continue;
         }
@@ -521,17 +546,27 @@
     { immediate: true }
   );
   watch(() => formValue.value.id, loadMenuTreeOption, { immediate: true });
+  watch(metadataState, (state) => emit('metadata-ready', state.ready, state.error || ''), {
+    immediate: true,
+  });
   onBeforeUnmount(() => {
     disposed = true;
+    metadataVersion++;
     linkQueue.length = 0;
   });
 
   function reloadOptions() {
+    metadataVersion++;
+    tablesOption.value = [];
+    columnsOption.value = [];
+    for (const uuid of Object.keys(linkColumns)) delete linkColumns[uuid];
     void loadTableOptions();
     void loadMainColumns();
     void loadMenuTreeOption();
     for (const target of linkTargets.value) queueLinkColumns(target);
   }
+
+  defineExpose({ reloadOptions });
 
   async function loadMenuTreeOption() {
     const version = ++menuVersion;
@@ -595,6 +630,11 @@
     return options;
   }
 
+  async function loadLinkColumns(dbName: string, table: string, alias: string, previous: unknown) {
+    const columns = await ColumnList({ name: dbName, table, isLink: 1, alias }, quietRequest);
+    return mergeColumns(columns, Array.isArray(previous) ? previous : []);
+  }
+
   function queueLinkColumns({
     join,
     uuid,
@@ -607,14 +647,19 @@
     const context = dbContext.value;
     if (!uuid || !table || !context.dbName) return;
     const state = reactive<LinkColumns>({
-      options: linkColumns[uuid]?.options ?? [],
+      options: [],
       loading: true,
       error: '',
     });
+    const metadataLoadVersion = metadataVersion;
+    const alias = join.alias;
     linkColumns[uuid] = state;
     const isCurrent = () =>
       !disposed &&
+      metadataLoadVersion === metadataVersion &&
       context === dbContext.value &&
+      join.linkTable === table &&
+      join.alias === alias &&
       linkColumns[uuid] === state &&
       join.uuid === uuid &&
       join.linkTable === table &&
@@ -624,7 +669,14 @@
       if (!isCurrent()) return;
       try {
         const options = await loadColumnOptions(context.dbName, table);
-        if (isCurrent()) state.options = options;
+        if (isCurrent()) {
+          state.options = options;
+          const columns = await loadLinkColumns(context.dbName, table, alias, join.columns);
+          if (isCurrent()) {
+            join.columns = columns;
+            state.loading = false;
+          }
+        }
       } catch (error: any) {
         if (isCurrent())
           state.error = `关联表 ${table} 字段加载失败：${error?.message || '请稍后重新加载'}`;
@@ -668,7 +720,10 @@
 
   function delJoin(join: joinAttr) {
     const index = formValue.value.options.join.indexOf(join);
-    if (index >= 0) formValue.value.options.join.splice(index, 1);
+    if (index >= 0) {
+      delete linkColumns[join.uuid];
+      formValue.value.options.join.splice(index, 1);
+    }
   }
 
   function handleLinkTableUpdateValue(
@@ -684,6 +739,7 @@
       join.alias = String(option?.defAlias ?? '');
       join.daoName = String(option?.daoName ?? '');
       join.linkTable = table;
+      queueLinkColumns({ join, uuid: join.uuid, table });
     } else {
       queueLinkColumns({ join, uuid: join.uuid, table });
     }
