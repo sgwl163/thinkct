@@ -24,7 +24,7 @@ import (
 var genCodesServiceMu sync.Mutex
 
 // generateBuildServices 先在隔离目录生成和格式化，再发布，避免原地截断被 Windows 映射的文件。
-func (s *sSysGenCodes) generateBuildServices(ctx context.Context, record *entity.SysGenCodes, template model.GenerateAppCrudTemplate, clear bool) error {
+func (s *sSysGenCodes) generateBuildServices(ctx context.Context, record *entity.SysGenCodes, template model.GenerateAppCrudTemplate, clear bool, manifest *buildArtifactManifest) error {
 	genCodesServiceMu.Lock()
 	defer genCodesServiceMu.Unlock()
 
@@ -35,6 +35,14 @@ func (s *sSysGenCodes) generateBuildServices(ctx context.Context, record *entity
 	}
 	source := gfile.Abs(cfg.SrcFolder)
 	destination := gfile.Abs(cfg.DstFolder)
+	for _, dir := range []string{source, destination} {
+		if err := checkArtifactType(dir, true); err != nil {
+			return err
+		}
+		if err := manifest.checkDirectoryIdentities(dir, true); err != nil {
+			return err
+		}
+	}
 	if cfg.ImportPrefix == "" {
 		content, err := os.ReadFile("go.mod")
 		if err != nil {
@@ -101,7 +109,7 @@ func (s *sSysGenCodes) generateBuildServices(ctx context.Context, record *entity
 		if err != nil {
 			return gerror.Wrapf(err, "格式化服务接口失败:%s", entry.Name())
 		}
-		if err = publishGeneratedFile(filepath.Join(destination, entry.Name()), formatted); err != nil {
+		if err = manifest.publishGeneratedFile(filepath.Join(destination, entry.Name()), formatted); err != nil {
 			return err
 		}
 	}
@@ -111,7 +119,7 @@ func (s *sSysGenCodes) generateBuildServices(ctx context.Context, record *entity
 		return err
 	}
 	if err == nil && isGeneratedService(logicContent) {
-		if err = publishGeneratedFile(filepath.Join(source, logicName), logicContent); err != nil {
+		if err = manifest.publishGeneratedFile(filepath.Join(source, logicName), logicContent); err != nil {
 			return err
 		}
 	}
@@ -130,7 +138,7 @@ func (s *sSysGenCodes) generateBuildServices(ctx context.Context, record *entity
 				return err
 			}
 			if isGeneratedService(content) {
-				if err = os.Remove(path); err != nil {
+				if err = manifest.removeStage(path); err != nil {
 					return err
 				}
 			}
@@ -143,7 +151,16 @@ func isGeneratedService(content []byte) bool {
 	return bytes.Contains(content, []byte("Code generated")) && bytes.Contains(content, []byte("DO NOT EDIT."))
 }
 
-func publishGeneratedFile(path string, content []byte) error {
+func (manifest *buildArtifactManifest) publishGeneratedFile(path string, content []byte) error {
+	if err := manifest.checkRecordedDirs(path); err != nil {
+		return err
+	}
+	if _, _, err := outputDirKey(filepath.Dir(path)); err != nil {
+		return err
+	}
+	if err := checkArtifactType(path, false); err != nil {
+		return err
+	}
 	old, err := os.ReadFile(path)
 	if err == nil && bytes.Equal(old, content) {
 		return nil
@@ -151,7 +168,7 @@ func publishGeneratedFile(path string, content []byte) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	if err = manifest.ensureOutputDir(filepath.Dir(path)); err != nil {
 		return err
 	}
 	mode := os.FileMode(0644)
@@ -162,7 +179,7 @@ func publishGeneratedFile(path string, content []byte) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer manifest.removeStage(f.Name())
 	if err = f.Chmod(mode); err != nil {
 		_ = f.Close()
 		return err
@@ -177,6 +194,9 @@ func publishGeneratedFile(path string, content []byte) error {
 	// 同目录替换，不对旧文件执行 O_TRUNC；等待编译器释放短暂的映射占用。
 	deadline := time.Now().Add(5 * time.Second)
 	for {
+		if err = manifest.checkRecordedDirs(path); err != nil {
+			return err
+		}
 		if err = os.Rename(f.Name(), path); err == nil {
 			return nil
 		}

@@ -25,8 +25,11 @@ func (c *cGenCodes) Delete(ctx context.Context, req *gencodes.DeleteReq) (res *g
 
 // DeleteBuild 删除已生成代码
 func (c *cGenCodes) DeleteBuild(ctx context.Context, req *gencodes.DeleteBuildReq) (res *gencodes.DeleteBuildRes, err error) {
-	err = service.SysGenCodes().DeleteBuild(ctx, &req.GenCodesDeleteBuildInp)
-	return
+	data, err := service.SysGenCodes().DeleteBuild(ctx, &req.GenCodesDeleteBuildInp)
+	if err != nil {
+		return nil, err
+	}
+	return &gencodes.DeleteBuildRes{GenCodesDeleteBuildModel: data}, nil
 }
 
 // Edit 更新

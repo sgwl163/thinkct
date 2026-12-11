@@ -1,15 +1,40 @@
 import { defineStore } from 'pinia';
-import { RouteLocationNormalized } from 'vue-router';
+import type { RouteLocationNormalized } from 'vue-router';
+import { PageEnum } from '@/enums/pageEnum';
+import { Layout, ParentLayout } from '@/router/constant';
 
-// 不需要出现在标签页中的路由
-const whiteList = ['Redirect', 'login', 'ErrorPage'];
-const redirectPath = '/redirect';
+const excludedNames = new Set([
+  'Root',
+  PageEnum.BASE_LOGIN_NAME,
+  PageEnum.REDIRECT_NAME,
+  `${PageEnum.REDIRECT_NAME}Son`,
+  PageEnum.ERROR_PAGE_NAME,
+  `${PageEnum.ERROR_PAGE_NAME}Son`,
+]);
 
 export function isExcludedTabRoute(route: Partial<RouteLocationNormalized>): boolean {
+  const { name, path, meta, matched } = route;
+  if (
+    typeof name !== 'string' ||
+    excludedNames.has(name) ||
+    /https?:/i.test(name) ||
+    path === PageEnum.BASE_LOGIN ||
+    path === PageEnum.REDIRECT ||
+    path?.startsWith(`${PageEnum.REDIRECT}/`) ||
+    meta?.type === 3 ||
+    meta?.externalLink
+  ) {
+    return true;
+  }
+  if (!matched) return false;
+  const record = matched.at(-1);
+  const component = record?.components?.default;
   return Boolean(
-    whiteList.includes(route.name as string) ||
-      route.path === redirectPath ||
-      route.path?.startsWith(`${redirectPath}/`)
+    !component ||
+    component === Layout ||
+    component === ParentLayout ||
+    record?.redirect ||
+    matched.some((item) => item.path.includes('(.*)') || excludedNames.has(String(item.name)))
   );
 }
 
@@ -83,7 +108,7 @@ export const useTabsViewStore = defineStore({
     closeCurrentTab(route) {
       // 关闭当前页
       const index = this.tabsList.findIndex((item) => item.fullPath == route.fullPath);
-      this.tabsList.splice(index, 1);
+      if (index !== -1 && !this.tabsList[index].meta.affix) this.tabsList.splice(index, 1);
     },
     closeAllTabs() {
       // 关闭全部

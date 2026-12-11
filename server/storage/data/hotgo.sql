@@ -304,6 +304,8 @@ INSERT INTO `hg_admin_member_role` (`member_id`, `role_id`) VALUES
 
 CREATE TABLE IF NOT EXISTS `hg_admin_menu` (
   `id` bigint(20) NOT NULL COMMENT '菜单ID',
+  `gen_codes_id` bigint(20) DEFAULT NULL COMMENT '生成配置归属ID',
+  KEY `idx_menu_gen_codes_id` (`gen_codes_id`),
   `pid` bigint(20) DEFAULT '0' COMMENT '父菜单ID',
   `level` int(11) NOT NULL DEFAULT '1' COMMENT '关系树等级',
   `tree` varchar(255) DEFAULT NULL COMMENT '关系树',

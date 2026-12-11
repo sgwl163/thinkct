@@ -21,28 +21,28 @@ type WebChannelDao struct {
 
 // WebChannelColumns defines and stores column names for the table hg_web_channel.
 type WebChannelColumns struct {
-	Id               string //
-	Pid              string //
-	Level            string //
-	Tree             string //
-	Model            string //
-	Type             string //
-	Name             string //
-	Diyname          string //
-	Template         string //
-	Url              string //
-	Target           string //
-	Seotitle         string //
-	Keywords         string //
-	Description      string //
-	AllowVisitGroups string //
-	Weigh            string //
-	Status           string //
-	UpdateTime       string //
-	CreateTime       string //
-	Content          string //
-	ListPageSize     string //
-	ListOrder        string //
+	Id               string // ID
+	Pid              string // 上级频道
+	Level            string // tree
+	Tree             string // 关系树
+	Model            string // 模型
+	Type             string // 类型:cover=封面频道,list=列表频道,page=单页频道,link=跳转链接
+	Name             string // 频道名称
+	Diyname          string // 自定义名称
+	Template         string // 模板地址
+	Url              string // 跳转链接
+	Target           string // 跳转方式:_blank=新标签页,_self=当前标签页,_top=当前窗体,_parent=父窗口
+	Seotitle         string // SEO标题
+	Keywords         string // 关键词
+	Description      string // 描述
+	AllowVisitGroups string // 访问策略:all=全部,user=仅会员
+	Weigh            string // 权重
+	Status           string // 状态:0=禁用,1=启用
+	UpdateTime       string // 修改时间
+	CreateTime       string // 创建时间
+	Content          string // 单页富文本内容
+	ListPageSize     string // 栏目列表每页条数
+	ListOrder        string // 栏目列表默认排序
 }
 
 // webChannelColumns holds the columns for the table hg_web_channel.

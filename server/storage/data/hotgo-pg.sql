@@ -310,6 +310,7 @@ COMMENT ON COLUMN hg_admin_member_role.role_id IS '角色ID';
 
 CREATE TABLE IF NOT EXISTS hg_admin_menu (
     id BIGSERIAL PRIMARY KEY,
+    gen_codes_id BIGINT NULL,
     pid BIGINT DEFAULT 0,
     level INTEGER NOT NULL DEFAULT 1,
     tree TEXT,
@@ -6892,6 +6893,7 @@ CREATE INDEX ON hg_admin_member (dept_id);
 CREATE INDEX ON hg_admin_member (pid);
 
 -- hg_admin_menu
+CREATE INDEX IF NOT EXISTS hg_admin_menu_gen_codes_id ON hg_admin_menu (gen_codes_id);
 CREATE UNIQUE INDEX ON hg_admin_menu (name);
 CREATE INDEX ON hg_admin_menu (pid);
 CREATE INDEX ON hg_admin_menu (status);

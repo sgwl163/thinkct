@@ -20,4 +20,7 @@ type TestCategory struct {
 	CreatedAt   *gtime.Time `json:"createdAt"   orm:"created_at"  description:"创建时间"`
 	UpdatedAt   *gtime.Time `json:"updatedAt"   orm:"updated_at"  description:"修改时间"`
 	DeletedAt   *gtime.Time `json:"deletedAt"   orm:"deleted_at"  description:"删除时间"`
+	Pid         int64         `json:"pid"         orm:"pid"         description:""`
+	Level       int         `json:"level"       orm:"level"       description:""`
+	Tree        string      `json:"tree"        orm:"tree"        description:""`
 }

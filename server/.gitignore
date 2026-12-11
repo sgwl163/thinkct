@@ -20,6 +20,7 @@ resource/log/
 resource/public/admin/
 resource/public/attachment/
 storage/cache/
+storage/data/gen_codes_artifacts/
 storage/diskqueue/
 storage/cert/ssl/server.crt
 storage/cert/ssl/server.key

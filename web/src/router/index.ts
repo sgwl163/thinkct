@@ -1,6 +1,7 @@
 import { App } from 'vue';
 import { createRouter, createWebHashHistory, RouteRecordRaw } from 'vue-router';
 import { RedirectRoute } from '@/router/base';
+import { Layout } from '@/router/constant';
 import { PageEnum } from '@/enums/pageEnum';
 import { createRouterGuards } from './router-guards';
 import { createRouterIcon } from './router-icons';
@@ -22,12 +23,16 @@ function sortRoute(a, b) {
 routeModuleList.sort(sortRoute);
 
 export const RootRoute: RouteRecordRaw = {
-  path: '/',
-  name: 'Root',
-  redirect: PageEnum.BASE_HOME,
-  meta: {
-    title: 'Root',
-  },
+  path: PageEnum.BASE_HOME,
+  component: Layout,
+  children: [
+    {
+      path: '',
+      name: 'Root',
+      component: () => import('@/views/exception/noMenu.vue'),
+      meta: { title: '暂无可访问的菜单' },
+    },
+  ],
 };
 
 export const LoginRoute: RouteRecordRaw = {

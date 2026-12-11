@@ -2,6 +2,7 @@
   import { defineComponent, onBeforeMount } from 'vue';
   import { useRoute, useRouter } from 'vue-router';
   import { NEmpty } from 'naive-ui';
+  import { PageEnum } from '@/enums/pageEnum';
 
   export default defineComponent({
     name: 'Redirect',
@@ -9,11 +10,11 @@
       const route = useRoute();
       const router = useRouter();
       onBeforeMount(() => {
-        const { params, query } = route;
-        const { path } = params;
+        const { path, query, hash } = route;
         router.replace({
-          path: '/' + (Array.isArray(path) ? path.join('/') : path),
+          path: path.slice(PageEnum.REDIRECT.length),
           query,
+          hash,
         });
       });
       return () => <NEmpty />;

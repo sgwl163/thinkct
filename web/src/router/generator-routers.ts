@@ -44,16 +44,12 @@ export const routerGenerator = (routerMap, parent?): any[] => {
       },
     };
 
-    // 显式配置的目录跳转也需与路由路径使用相同的斜杠规则。
-    if (item.meta.type === 1 && item.redirect) {
-      currentRouter.redirect = normalizeRoutePath(item.redirect);
+    // 权限路由注册后再判断目录的跳转目标。
+    if (item.meta.type === 1 && (item.redirect || item.children?.length)) {
+      currentRouter.meta.menuRedirect = item.redirect ? normalizeRoutePath(item.redirect) : true;
     }
-    // 先生成完整子路由，再使用实际地址作为目录的默认跳转。
-    if (item.children && item.children.length > 0) {
+    if (item.children?.length) {
       currentRouter.children = routerGenerator(item.children, currentRouter);
-      if (item.meta.type === 1 && !item.redirect) {
-        currentRouter.redirect = currentRouter.children[0].path;
-      }
     }
 
     return currentRouter;
@@ -63,20 +59,11 @@ export const routerGenerator = (routerMap, parent?): any[] => {
 /**
  * 动态生成菜单
  */
-export const generatorDynamicRouter = (): Promise<RouteRecordRaw[]> => {
-  return new Promise((resolve, reject) => {
-    adminMenus()
-      .then((result) => {
-        const routeList = routerGenerator(result.list);
-        asyncImportRoute(routeList);
-
-        resolve(routeList);
-      })
-      .catch((err) => {
-        reject(err);
-      });
-  });
-};
+export async function generatorDynamicRouter(): Promise<RouteRecordRaw[]> {
+  const result = await adminMenus();
+  const routeList = routerGenerator(result?.list ?? []);
+  return asyncImportRoute(routeList) as RouteRecordRaw[];
+}
 
 /**
  * 查找views中对应的组件文件
@@ -92,75 +79,43 @@ if (import.meta.hot) {
   // 新增或删除页面只更新组件映射，避免生成期间反复刷新整页并中断请求。
   import.meta.hot.accept();
 }
-export const asyncImportRoute = (routes: AppRouteRecordRaw[] | undefined): void => {
-  if (!routes) return;
-  routes.forEach((item) => {
-    if (!item.component && item.meta?.frameSrc) {
-      item.component = 'IFRAME';
-    }
-    const { component, name } = item;
-    const { children } = item;
-    if (component) {
-      const layoutFound = LayoutMap.get(component as string);
-      if (layoutFound) {
-        item.component = layoutFound;
-      } else {
-        item.component = dynamicImport(viewsModules, component as string);
-      }
-    } else if (name) {
-      item.component = ParentLayout;
-    }
-    if (children) asyncImportRoute(children);
-  });
-};
+function asyncImportRoute(routes: AppRouteRecordRaw[], nested = false): AppRouteRecordRaw[] {
+  return routes.filter((item) => {
+    if (/^https?:\/\//i.test(item.name) && !item.children?.length) return true;
 
-/**
- * 动态导入
- * */
-export const dynamicImport = (
-  viewsModules: Record<string, () => Promise<Recordable>>,
-  component: string
-) => {
-  const keys = Object.keys(viewsModules);
-  const matchKeys = keys.filter((key) => {
-    let k = key.replace('../views', '');
-    const lastIndex = k.lastIndexOf('.');
-    k = k.substring(0, lastIndex);
-    return k === component;
+    if (item.children?.length) {
+      item.children = asyncImportRoute(item.children, true);
+      if (!item.children.length) delete item.children;
+    }
+    const component = item.component || (item.meta?.frameSrc ? 'IFRAME' : '');
+    if (typeof component === 'string' && component) {
+      item.component = LayoutMap.get(component) ?? dynamicImport(viewsModules, component);
+    }
+
+    if (item.component) return true;
+    const hasLayoutFallback = item.children?.length || (!component && item.meta.menuRedirect);
+    if (component || !hasLayoutFallback) {
+      console.warn('菜单组件无法加载', {
+        name: item.name,
+        path: item.path,
+        component,
+      });
+    }
+    if (!hasLayoutFallback) return false;
+
+    // 目录组件失效时，保留可用的子页面。
+    item.component = nested ? ParentLayout : Layout;
+    return true;
   });
-  if (matchKeys?.length === 1) {
-    const matchKey = matchKeys[0];
-    return viewsModules[matchKey];
-  }
-  if (matchKeys?.length > 1) {
-    console.warn(
-      'Please do not create `.vue` and `.TSX` files with the same file name in the same hierarchical directory under the views folder. This will cause dynamic introduction failure'
-    );
+}
+
+function dynamicImport(modules: typeof viewsModules, component: string) {
+  const base = `../views${component}`;
+  const vue = modules[`${base}.vue`];
+  const tsx = modules[`${base}.tsx`];
+  if (vue && tsx) {
+    console.warn('菜单组件路径同时匹配 Vue 和 TSX 文件', component);
     return;
   }
-};
-
-/**
- * 移除隐藏的菜单
- * @param menus
- */
-export const removeHiddenMenus = (menus: any[]) => {
-  const arr: any[] = [];
-  for (let j = 0; j < menus.length; j++) {
-    if (menus[j].meta?.type === 3) {
-      continue;
-    }
-    if (menus[j].meta?.hidden === true) {
-      continue;
-    }
-
-    if (menus[j].children?.length > 0) {
-      menus[j].children = removeHiddenMenus(menus[j].children);
-      if (menus[j].children?.length === 0) {
-        delete menus[j].children;
-      }
-    }
-    arr.push(menus[j]);
-  }
-  return arr;
-};
+  return vue ?? tsx;
+}

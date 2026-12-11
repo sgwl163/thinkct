@@ -8,7 +8,7 @@ export function List(params) {
     params,
   });
 }
-export function Delete(params) {
+export function Delete(params: { id: number[]; configFingerprint?: string }) {
   return http.request({
     url: '/genCodes/delete',
     method: 'POST',
@@ -16,8 +16,13 @@ export function Delete(params) {
   });
 }
 
-export function DeleteBuild(params) {
-  return http.request({
+export interface ModifiedBuildFile {
+  path: string;
+  sha256: string;
+}
+
+export function DeleteBuild(params: { id: number; confirmedModifiedFiles?: ModifiedBuildFile[] }) {
+  return http.request<{ configFingerprint: string }>({
     url: '/genCodes/deleteBuild',
     method: 'POST',
     params,

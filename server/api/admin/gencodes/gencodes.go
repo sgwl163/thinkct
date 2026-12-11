@@ -56,7 +56,9 @@ type DeleteBuildReq struct {
 	sysin.GenCodesDeleteBuildInp
 }
 
-type DeleteBuildRes struct{}
+type DeleteBuildRes struct {
+	*sysin.GenCodesDeleteBuildModel
+}
 
 // MaxSortReq 最大排序
 type MaxSortReq struct {

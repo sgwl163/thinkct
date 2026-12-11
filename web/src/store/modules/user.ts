@@ -195,28 +195,14 @@ export const useUserStore = defineStore({
       }
     },
     // 获取用户信息
-    GetInfo() {
-      const that: any = this;
-      return new Promise((resolve, reject) => {
-        getUserInfo()
-          .then((res) => {
-            const result = res as UserInfoState;
-            if (result.permissions && result.permissions.length) {
-              const permissionsList = result.permissions;
-              that.setPermissions(permissionsList);
-              that.setUserInfo(result);
-              that.setAvatar(result.avatar);
-              that.setUsername(result.username);
-              that.setRealName(result.realName);
-            } else {
-              reject(new Error('getInfo: permissionsList must be a non-null array !'));
-            }
-            resolve(result);
-          })
-          .catch((error) => {
-            reject(error);
-          });
-      });
+    async GetInfo() {
+      const result = (await getUserInfo()) as UserInfoState;
+      this.setPermissions(result.permissions ?? []);
+      this.setUserInfo(result);
+      this.setAvatar(result.avatar);
+      this.setUsername(result.username);
+      this.setRealName(result.realName);
+      return result;
     },
     // 获取基础配置
     GetConfig() {

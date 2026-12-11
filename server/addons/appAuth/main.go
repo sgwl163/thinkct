@@ -37,7 +37,7 @@ func newModule() {
 			Name:        `appAuth`,
 			Group:       1,
 			Logo:        "",
-			Brief:       ``,
+			Brief:       `系统授权`,
 			Description: `应用授权系统`,
 			Author:      `时光网络`,
 			Version:     `v1.0.0`, // 当该版本号高于已安装的版本号时，会提示可以更新

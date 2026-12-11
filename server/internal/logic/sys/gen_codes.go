@@ -7,7 +7,8 @@ package sys
 
 import (
 	"context"
-	"database/sql"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"hotgo/internal/consts"
 	"hotgo/internal/dao"
@@ -19,14 +20,14 @@ import (
 	"hotgo/internal/model/input/sysin"
 	"hotgo/internal/service"
 	"hotgo/utility/convert"
-	"hotgo/utility/tree"
+	dbutil "hotgo/utility/db"
 	"path/filepath"
+	"strconv"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/encoding/gjson"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
-	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/text/gregex"
 	"github.com/gogf/gf/v2/text/gstr"
 )
@@ -41,6 +42,47 @@ func init() {
 	service.RegisterSysGenCodes(NewSysGenCodes())
 }
 
+// generationConfigIDs 接受单个 ID 或数组，整批拒绝非法值，避免小数被截断为其他配置 ID。
+func generationConfigIDs(value any) ([]int64, error) {
+	raw, err := json.Marshal(value)
+	if err != nil || len(raw) == 0 {
+		return nil, gerror.New("生成配置 ID 无效")
+	}
+	items := []json.RawMessage{raw}
+	if raw[0] == '[' {
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return nil, err
+		}
+	}
+	if len(items) == 0 {
+		return nil, gerror.New("请选择要删除的配置")
+	}
+	ids := make([]int64, 0, len(items))
+	for _, item := range items {
+		var token json.Number
+		if err := json.Unmarshal(item, &token); err != nil {
+			return nil, gerror.New("生成配置 ID 无效")
+		}
+		id, err := strconv.ParseInt(token.String(), 10, 64)
+		if err != nil || id <= 0 {
+			return nil, gerror.New("生成配置 ID 无效")
+		}
+		ids = append(ids, id)
+	}
+	return convert.UniqueSlice(ids), nil
+}
+
+func configFingerprint(record entity.SysGenCodes) (string, error) {
+	// Status transitions during cleanup update the timestamp as well.
+	record.Status = 0
+	record.UpdatedAt = nil
+	data, err := json.Marshal(record)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
+}
+
 // Delete 删除未生成的配置。已开始生成的记录必须通过 DeleteBuild 清理，防止遗留文件或菜单。
 func (s *sSysGenCodes) Delete(ctx context.Context, in *sysin.GenCodesDeleteInp) (err error) {
 	lock := generationLock(0)
@@ -52,94 +94,134 @@ func (s *sSysGenCodes) Delete(ctx context.Context, in *sysin.GenCodesDeleteInp) 
 		return gerror.New("代码正在生成，请完成后再删除")
 	}
 	defer lock.Close()
-	var records []entity.SysGenCodes
-	if err = dao.SysGenCodes.Ctx(ctx).Where(dao.SysGenCodes.Columns().Id, in.Id).Scan(&records); err != nil {
-		return gerror.Wrap(err, "获取生成配置失败")
+	ids, err := generationConfigIDs(in.Id)
+	if err != nil {
+		return err
 	}
-	for _, record := range records {
-		row := &sysin.GenCodesViewModel{SysGenCodes: record}
-		if err = s.inspectBuild(ctx, row); err != nil {
+	return dao.SysGenCodes.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		var records []entity.SysGenCodes
+		mod := dao.SysGenCodes.Ctx(ctx).WhereIn(dao.SysGenCodes.Columns().Id, ids)
+		if err := mod.Clone().LockUpdate().Scan(&records); err != nil {
 			return err
 		}
-		if row.Building || row.Status != consts.GenCodesStatusWait || row.BuildFiles > 0 {
-			return gerror.New("所选配置已有生成记录或代码文件，请使用删除生成代码，避免遗留文件和菜单")
+		if len(records) != len(ids) {
+			return gerror.New("部分配置已不存在，请刷新后重试")
 		}
-	}
-	_, err = dao.SysGenCodes.Ctx(ctx).
-		Where(dao.SysGenCodes.Columns().Id, in.Id).
-		Where(dao.SysGenCodes.Columns().Status, consts.GenCodesStatusWait).
-		Delete()
-	if err != nil {
-		return gerror.Wrap(err, "删除生成配置失败")
-	}
-	return
+		if in.ConfigFingerprint != nil {
+			if len(records) != 1 {
+				return gerror.New("带配置摘要的删除请求只能指定一条记录")
+			}
+			actual, err := configFingerprint(records[0])
+			if err != nil {
+				return err
+			}
+			if actual != *in.ConfigFingerprint {
+				return gerror.New("配置在清理后已变更，请刷新后重新核对")
+			}
+		}
+		for _, record := range records {
+			row := &sysin.GenCodesViewModel{SysGenCodes: record}
+			if err := s.inspectBuild(ctx, row); err != nil {
+				return err
+			}
+			if !row.CanDeleteConfig {
+				return gerror.Newf("配置 %d 无法删除：%s", record.Id, row.CleanupMessage)
+			}
+		}
+		result, err := mod.Delete()
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count != int64(len(ids)) {
+			return gerror.New("配置已变更，请刷新后重试")
+		}
+		return nil
+	})
 }
 
 // DeleteBuild 删除已生成代码、菜单SQL和已导入的菜单。
 // DAO 和 service 文件由多个生成记录共享，只会在删除 logic 文件后重新生成 service 内容。
-func (s *sSysGenCodes) DeleteBuild(ctx context.Context, in *sysin.GenCodesDeleteBuildInp) (err error) {
+func (s *sSysGenCodes) DeleteBuild(ctx context.Context, in *sysin.GenCodesDeleteBuildInp) (*sysin.GenCodesDeleteBuildModel, error) {
 	lock := generationLock(0)
 	locked, err := lock.TryLock()
 	if err != nil {
-		return gerror.Wrap(err, "获取代码生成锁失败")
+		return nil, gerror.Wrap(err, "获取代码生成锁失败")
 	}
 	if !locked {
-		return gerror.New("代码正在生成，请完成后再删除")
+		return nil, gerror.New("代码正在生成，请完成后再删除")
 	}
 	defer lock.Close()
+	recordLock := generationLock(in.Id)
+	locked, err = recordLock.TryLock()
+	if err != nil {
+		return nil, err
+	}
+	if !locked {
+		return nil, gerror.New("生成配置正在使用，请稍后重试")
+	}
+	defer recordLock.Close()
 	var record entity.SysGenCodes
 	if err = dao.SysGenCodes.Ctx(ctx).Where(dao.SysGenCodes.Columns().Id, in.Id).Scan(&record); err != nil {
-		return gerror.Wrap(err, "获取生成配置失败")
+		return nil, gerror.Wrap(err, "获取生成配置失败")
 	}
 	if record.Id == 0 {
-		return gerror.New("生成配置不存在")
+		return nil, gerror.New("生成配置不存在")
+	}
+	fingerprint, err := configFingerprint(record)
+	if err != nil {
+		return nil, err
 	}
 	row := &sysin.GenCodesViewModel{SysGenCodes: record}
-	if err = s.inspectBuild(ctx, row); err != nil {
-		return err
+	if err = s.inspectLockedBuild(ctx, row); err != nil {
+		return nil, err
 	}
-	record = row.SysGenCodes
-	if row.Building {
-		return gerror.New("代码正在生成，请完成后再删除")
+	if !row.CanCleanBuild && !row.CanConfirmCleanBuild {
+		return nil, gerror.New(row.CleanupMessage)
 	}
-	if record.Status != consts.GenCodesStatusOk && record.Status != consts.GenCodesStatusFail && row.BuildFiles == 0 {
-		return gerror.New("该配置尚未生成代码")
-	}
-	if record.GenType != consts.GenCodesTypeCurd && record.GenType != consts.GenCodesTypeTree {
-		return gerror.New("该生成类型暂不支持删除生成代码")
-	}
-
-	files, template, err := s.getBuildFiles(ctx, &record)
+	files, err := inspectBuildArtifacts(record.Id)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, path := range files {
-		if !gfile.Exists(path) {
-			continue
+	if _, err = files.confirmations(in.ConfirmedModifiedFiles); err != nil {
+		return nil, err
+	}
+	// 持久化未确认状态，保证清理中断后列表不会继续显示生成成功。
+	if err = s.setBuildStatus(ctx, &sysin.GenCodesStatusInp{Id: record.Id, Status: consts.GenCodesStatusRunning}); err != nil {
+		return nil, err
+	}
+	if err = cleanBuildArtifacts(record.Id, in.ConfirmedModifiedFiles); err != nil {
+		return nil, err
+	}
+	for _, addon := range files.LogicScopes {
+		record.AddonName = addon
+		if err = s.refreshBuildServices(ctx, &record, model.GenerateAppCrudTemplate{IsAddon: addon != ""}); err != nil {
+			return nil, gerror.Wrap(err, "更新业务服务失败，可重试清理")
 		}
-		if err = gfile.RemoveFile(path); err != nil {
-			return gerror.Wrapf(err, "删除生成文件失败:%s", path)
-		}
 	}
-
-	if record.Options != nil && gstr.InArray(record.Options.Get("autoOps").Strings(), "genMenuPermissions") {
-		if err = s.deleteBuildMenus(ctx, gstr.LcFirst(record.VarName)); err != nil {
-			return err
-		}
+	if err = dbutil.CleanBuildMenus(ctx, g.DB(), record.Id); err != nil {
+		return nil, err
 	}
-
-	if err = s.refreshBuildServices(ctx, &record, template); err != nil {
-		return gerror.Wrap(err, "更新业务服务失败")
+	if err = casbin.Refresh(ctx); err != nil {
+		return nil, err
 	}
-
-	if err = s.Status(ctx, &sysin.GenCodesStatusInp{Id: record.Id, Status: consts.GenCodesStatusWait}); err != nil {
-		return gerror.Wrap(err, "更新生成状态失败")
+	if err = finishBuildCleanup(record.Id, func() error {
+		return s.setBuildStatus(ctx, &sysin.GenCodesStatusInp{Id: record.Id, Status: consts.GenCodesStatusWait})
+	}); err != nil {
+		return nil, err
 	}
-	return
+	return &sysin.GenCodesDeleteBuildModel{ConfigFingerprint: fingerprint}, nil
 }
 
 func (s *sSysGenCodes) refreshBuildServices(ctx context.Context, record *entity.SysGenCodes, template model.GenerateAppCrudTemplate) error {
-	return s.generateBuildServices(ctx, record, template, true)
+	manifest, err := loadBuildArtifacts(record.Id)
+	if err != nil {
+		return err
+	}
+	return s.generateBuildServices(ctx, record, template, true, manifest)
 }
 
 func (s *sSysGenCodes) getBuildFiles(ctx context.Context, record *entity.SysGenCodes) (paths []string, template model.GenerateAppCrudTemplate, err error) {
@@ -206,39 +288,6 @@ func (s *sSysGenCodes) getBuildFiles(ctx context.Context, record *entity.SysGenC
 		}
 	}
 	return
-}
-
-func (s *sSysGenCodes) deleteBuildMenus(ctx context.Context, name string) (err error) {
-	var root entity.AdminMenu
-	if err = dao.AdminMenu.Ctx(ctx).Where(dao.AdminMenu.Columns().Name, name).Scan(&root); err != nil {
-		// 未导入过菜单或上次清理已删除菜单时，允许继续清理文件和刷新服务。
-		if gerror.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		return gerror.Wrap(err, "查询生成菜单失败")
-	}
-	if root.Id == 0 {
-		return nil
-	}
-
-	var menus []*entity.AdminMenu
-	if err = dao.AdminMenu.Ctx(ctx).Scan(&menus); err != nil {
-		return gerror.Wrap(err, "查询菜单树失败")
-	}
-
-	ids := []int64{root.Id}
-	for _, menu := range menus {
-		for _, ancestorID := range tree.GetIds(menu.Tree) {
-			if ancestorID == root.Id {
-				ids = append(ids, menu.Id)
-				break
-			}
-		}
-	}
-	if _, err = dao.AdminMenu.Ctx(ctx).WhereIn(dao.AdminMenu.Columns().Id, convert.UniqueSlice(ids)).Delete(); err != nil {
-		return gerror.Wrap(err, "删除生成菜单失败")
-	}
-	return casbin.Refresh(ctx)
 }
 
 // Edit 修改/新增
@@ -320,6 +369,19 @@ func (s *sSysGenCodes) Edit(ctx context.Context, in *sysin.GenCodesEditInp) (res
 
 // Status 更新生成状态，事务提交成功后才允许向调用方报告完成。
 func (s *sSysGenCodes) Status(ctx context.Context, in *sysin.GenCodesStatusInp) (err error) {
+	lock := generationLock(in.Id)
+	locked, err := lock.TryLock()
+	if err != nil {
+		return err
+	}
+	if !locked {
+		return gerror.New("配置正在生成或清理，请稍后更新状态")
+	}
+	defer lock.Close()
+	return s.setBuildStatus(ctx, in)
+}
+
+func (s *sSysGenCodes) setBuildStatus(ctx context.Context, in *sysin.GenCodesStatusInp) (err error) {
 	if in.Id <= 0 {
 		err = gerror.New("ID不能为空")
 		return

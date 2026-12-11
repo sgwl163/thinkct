@@ -18,7 +18,8 @@
         :row-key="(row) => row.id"
         ref="actionRef"
         :actionColumn="actionColumn"
-        @update:checked-row-keys="onCheckedRow"
+        :checked-row-keys="checkedIds"
+        :on-update-checked-row-keys="onCheckedRow"
         :scroll-x="1090"
         :resizeHeightOffset="-10000"
       >
@@ -34,7 +35,7 @@
           <n-button
             type="error"
             @click="batchDelete"
-            :disabled="batchDeleteDisabled"
+            :disabled="busy || !canDeleteConfig || !checkedIds.length"
             class="min-left-space"
           >
             <template #icon>
@@ -42,7 +43,7 @@
                 <DeleteOutlined />
               </n-icon>
             </template>
-            批量删除
+            批量删除配置
           </n-button>
         </template>
       </BasicTable>
@@ -149,11 +150,13 @@
 </template>
 
 <script lang="ts" setup>
-  import { h, onActivated, onBeforeMount, reactive, ref } from 'vue';
-  import { NTag, useDialog, useMessage } from 'naive-ui';
+  import { computed, h, onActivated, onBeforeMount, reactive, ref, type VNode } from 'vue';
+  import type { ModifiedBuildFile } from '@/api/develop/code';
+  import { NButton, NTag, useDialog, useMessage } from 'naive-ui';
   import { BasicTable, TableAction } from '@/components/Table';
   import { BasicForm, FormSchema, useForm } from '@/components/Form/index';
   import { Delete, DeleteBuild, Edit, List, Selects, TableSelect } from '@/api/develop/code';
+  import { usePermission } from '@/hooks/web/usePermission';
   import { useRouter } from 'vue-router';
   import { PlusOutlined, DeleteOutlined } from '@vicons/antd';
   import { newState } from '@/views/develop/code/components/model';
@@ -169,7 +172,17 @@
     whereMode: [],
     addons: [],
   });
+  const checkedIds = ref<number[]>([]);
+  const pageRows = ref<Recordable[]>([]);
+  const busy = ref(false);
+  const { hasPermission } = usePermission();
+  const canDeleteConfig = computed(() => hasPermission(['/genCodes/delete']));
   const columns = [
+    {
+      type: 'selection' as const,
+      key: 'selection',
+      disabled: (row) => busy.value || !canDeleteConfig.value || row.canDeleteConfig !== true,
+    },
     {
       title: 'ID',
       key: 'id',
@@ -223,24 +236,37 @@
       title: '生成状态',
       key: 'status',
       render(row) {
-        return h('div', {}, [
+        const label = row.buildStatusLabel || getOptionLabel(selectList.value.status, row.status);
+        return h('div', { class: 'build-status' }, [
           h(
             NTag,
             {
+              size: 'small',
               type: row.building ? 'info' : row.buildSucceeded ? 'success' : 'warning',
               bordered: false,
             },
-            {
-              default: () =>
-                row.buildStatusLabel || getOptionLabel(selectList.value.status, row.status),
-            }
+            { default: () => label }
           ),
-          row.buildFiles > 0
-            ? h('div', { class: 'build-detail' }, `已有 ${row.buildFiles} 个文件`)
-            : null,
-          row.buildMessage
-            ? h('div', { class: 'build-detail', title: row.buildMessage }, row.buildMessage)
-            : null,
+          h(
+            NButton,
+            {
+              text: true,
+              size: 'small',
+              onClick: () =>
+                dialog.info({
+                  title: `${row.varName} · ${label}`,
+                  content: () =>
+                    h('div', [
+                      h('p', `已有生成文件 ${row.buildFiles ?? '未知'} 个`),
+                      h('p', row.buildMessage),
+                      h('p', row.cleanupMessage),
+                      renderModifiedFiles(row.modifiedFiles),
+                    ]),
+                  positiveText: '关闭',
+                }),
+            },
+            { default: () => '详情' }
+          ),
         ]);
       },
       width: 150,
@@ -253,8 +279,6 @@
   ];
 
   const dialog = useDialog();
-  const batchDeleteDisabled = ref(true);
-  const checkedIds = ref([]);
   const searchFormRef = ref<any>();
 
   const schemas = ref<FormSchema[]>([
@@ -326,16 +350,17 @@
             onClick: handleEdit.bind(null, record),
           },
           {
-            label: '删除',
-            onClick: handleDelete.bind(null, record),
-            ifShow: () => record.status === 2 && !record.building && record.buildFiles === 0,
+            label: '删除生成代码',
+            type: 'warning',
+            disabled:
+              busy.value || !hasPermission(['/genCodes/deleteBuild']) || !canRequestCleanup(record),
+            onClick: () => handleDeleteBuild(record),
           },
           {
-            label: '删除生成代码',
-            onClick: handleDeleteBuild.bind(null, record),
-            ifShow: () =>
-              !record.building &&
-              (record.status === 1 || record.status === 3 || record.buildFiles > 0),
+            label: '删除配置',
+            type: 'error',
+            disabled: busy.value || !canDeleteConfig.value || record.canDeleteConfig !== true,
+            onClick: () => confirmDelete([record]),
           },
         ],
       });
@@ -348,60 +373,152 @@
     schemas,
   });
 
-  function onCheckedRow(rowKeys) {
-    batchDeleteDisabled.value = rowKeys.length <= 0;
-    checkedIds.value = rowKeys;
-  }
-
-  function handleDelete(record: Recordable) {
-    dialog.warning({
-      title: '警告',
-      content:
-        '未生成的配置可直接删除；已生成或失败的配置请使用“删除生成代码”，以同步清理文件和菜单。',
-      positiveText: '确定',
-      negativeText: '取消',
-      onPositiveClick: () => {
-        Delete(record).then((_res) => {
-          message.success('操作成功');
-          reloadTable();
-        });
-      },
-    });
+  function onCheckedRow(keys: number[]) {
+    checkedIds.value = pageRows.value
+      .filter((row) => keys.includes(row.id) && row.canDeleteConfig === true)
+      .map((row) => row.id);
   }
 
   function batchDelete() {
-    dialog.warning({
-      title: '警告',
-      content: '你确定要删除？',
-      positiveText: '确定',
-      negativeText: '取消',
-      onPositiveClick: () => {
-        Delete({ id: checkedIds.value }).then((_res) => {
-          message.success('操作成功');
-          reloadTable();
-        });
-      },
-    });
+    if (busy.value || !canDeleteConfig.value) return;
+    const rows = pageRows.value.filter((row) => checkedIds.value.includes(row.id));
+    if (rows.length === checkedIds.value.length) confirmDelete(rows);
   }
 
-  function handleDeleteBuild(record: Recordable) {
-    dialog.warning({
-      title: '警告',
-      content: '将删除已生成的代码、菜单 SQL 和已导入菜单，生成配置会保留。确定继续吗？',
-      positiveText: '确定',
+  function deleteConfigs(ids: number[], configFingerprint?: string) {
+    if (!canDeleteConfig.value) throw new Error('缺少删除生成配置的权限');
+    return Delete({ id: ids, ...(configFingerprint ? { configFingerprint } : {}) });
+  }
+
+  function confirmDelete(rows: Recordable[]) {
+    if (
+      busy.value ||
+      !canDeleteConfig.value ||
+      !rows.length ||
+      rows.some((row) => row.canDeleteConfig !== true)
+    )
+      return;
+    const ids = rows.map((row) => row.id);
+    confirmOperation(
+      '删除生成配置',
+      `将删除 ${ids.length} 条生成配置。已有文件和菜单会保留。`,
+      () => deleteConfigs(ids),
+      `已删除 ${ids.length} 条配置`
+    );
+  }
+
+  function canRequestCleanup(row: Recordable) {
+    if (row.modifiedFiles?.length || row.canConfirmCleanBuild === true) {
+      return row.canConfirmCleanBuild === true && !!row.modifiedFiles?.length;
+    }
+    return row.canCleanBuild === true;
+  }
+
+  function renderModifiedFiles(files?: ModifiedBuildFile[]) {
+    if (!files?.length) return null;
+    return h('div', [
+      h('p', `已修改的生成文件（${files.length} 个）`),
+      h(
+        'ul',
+        { class: 'max-h-48 overflow-y-auto break-all' },
+        files.map(({ path }) => h('li', path))
+      ),
+    ]);
+  }
+
+  function handleDeleteBuild(row: Recordable) {
+    if (busy.value || !hasPermission(['/genCodes/deleteBuild']) || !canRequestCleanup(row)) return;
+    const deleteConfig = canDeleteConfig.value;
+    const title = deleteConfig ? '删除生成代码和配置' : '删除生成代码';
+    const id = row.id;
+    const files: ModifiedBuildFile[] = (row.modifiedFiles || []).map(({ path, sha256 }) => ({
+      path,
+      sha256,
+    }));
+    confirmOperation(
+      title,
+      () =>
+        h('div', [
+          h(
+            'p',
+            deleteConfig
+              ? `将删除 ${row.varName} 的生成代码和本次生成的菜单，再删除生成配置。业务表及其数据将保留。`
+              : `将删除 ${row.varName} 的生成代码和本次生成的菜单。生成配置、业务表及其数据将保留。`
+          ),
+          h('p', '本次生成创建并记录的目录会在清空后移除，已有目录和仍含文件的目录会保留。'),
+          h('p', row.cleanupMessage),
+          renderModifiedFiles(files),
+          files.length ? h('p', '以上文件也会被删除，其中的修改将丢失。') : null,
+        ]),
+      async () => {
+        const cleanupResult = await DeleteBuild(
+          files.length ? { id, confirmedModifiedFiles: files } : { id }
+        );
+        if (deleteConfig) {
+          if (
+            typeof cleanupResult?.configFingerprint !== 'string' ||
+            !cleanupResult.configFingerprint.trim()
+          ) {
+            throw new Error(
+              '生成代码和关联菜单已清理，但未取得配置校验标识。请刷新后使用“删除配置”重试。'
+            );
+          }
+          try {
+            await deleteConfigs([id], cleanupResult.configFingerprint);
+          } catch {
+            throw new Error(
+              '生成代码和关联菜单已清理，但配置删除失败或配置已变更。请刷新后使用“删除配置”重试。'
+            );
+          }
+        }
+      },
+      deleteConfig
+        ? '已删除生成代码、关联菜单和生成配置'
+        : '已清理生成代码和关联菜单，生成配置已保留',
+      files.length ? `${title}（含已修改文件）` : title
+    );
+  }
+
+  function confirmOperation(
+    title: string,
+    content: string | (() => VNode),
+    submit: () => Promise<unknown>,
+    success: string,
+    positiveText = title
+  ) {
+    const confirmation = dialog.warning({
+      title,
+      content,
+      positiveText,
       negativeText: '取消',
-      onPositiveClick: () => {
-        DeleteBuild({ id: record.id }).then((_res) => {
-          message.success('已删除生成代码');
-          reloadTable();
-        });
+      onPositiveClick: async () => {
+        if (busy.value) return false;
+        busy.value = true;
+        confirmation.loading = true;
+        try {
+          await submit();
+          message.success(success);
+        } catch (error) {
+          message.error(error instanceof Error ? error.message : `${title}失败，请刷新后核对结果`);
+        } finally {
+          try {
+            await actionRef.value?.reload();
+          } finally {
+            busy.value = false;
+            confirmation.loading = false;
+          }
+        }
       },
     });
   }
 
   const loadDataTable = async (res) => {
+    checkedIds.value = [];
+    pageRows.value = [];
     mapWidth();
-    return await List({ ...res, ...searchFormRef.value?.formModel });
+    const result = await List({ ...res, ...searchFormRef.value?.formModel });
+    pageRows.value = result.list || [];
+    return result;
   };
 
   function reloadTable() {
@@ -532,10 +649,9 @@
 </script>
 
 <style lang="less" scoped>
-  :deep(.build-detail) {
-    margin-top: 4px;
-    font-size: 12px;
-    color: var(--n-text-color-3);
-    white-space: normal;
+  :deep(.build-status) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 </style>

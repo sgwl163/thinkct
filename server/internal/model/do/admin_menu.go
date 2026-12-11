@@ -38,4 +38,5 @@ type AdminMenu struct {
 	Status         any         // 菜单状态
 	UpdatedAt      *gtime.Time // 更新时间
 	CreatedAt      *gtime.Time // 创建时间
+	GenCodesId     any         // 生成配置归属ID
 }

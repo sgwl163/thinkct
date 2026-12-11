@@ -31,6 +31,9 @@ type TestCategoryColumns struct {
 	CreatedAt   string // 创建时间
 	UpdatedAt   string // 修改时间
 	DeletedAt   string // 删除时间
+	Pid         string //
+	Level       string //
+	Tree        string //
 }
 
 // testCategoryColumns holds the columns for the table hg_test_category.
@@ -45,6 +48,9 @@ var testCategoryColumns = TestCategoryColumns{
 	CreatedAt:   "created_at",
 	UpdatedAt:   "updated_at",
 	DeletedAt:   "deleted_at",
+	Pid:         "pid",
+	Level:       "level",
+	Tree:        "tree",
 }
 
 // NewTestCategoryDao creates and returns a new DAO object for table data access.

@@ -109,6 +109,7 @@ type CurdOptions struct {
 	Tree          *OptionsTree       `json:"tree"`
 	TemplateGroup string             `json:"templateGroup"`
 	ApiPrefix     string             `json:"apiPrefix"`
+	RoutePrefix   string             `json:"routePrefix"`
 	ImportWebApi  string             `json:"importWebApi"`
 	FuncDict      *FuncDict          `json:"funcDict"`
 	PresetStep    *PresetStep        `json:"presetStep"`
@@ -242,6 +243,20 @@ func initOptions(in *CurdPreviewInput) (err error) {
 	return
 }
 
+func curdAPIPrefixes(template *model.GenerateAppCrudTemplate, varName, addonName string) (apiPrefix, routePrefix string) {
+	entityPrefix := gstr.LcFirst(varName)
+	apiPrefix, routePrefix = entityPrefix, entityPrefix
+	if template.IsAddon {
+		return addonName + "/" + entityPrefix, routePrefix
+	}
+	modulePrefix := strings.Trim(template.Group, "/")
+	if modulePrefix != "" {
+		apiPrefix = modulePrefix + "/" + entityPrefix
+		routePrefix = apiPrefix
+	}
+	return apiPrefix, routePrefix
+}
+
 func initTemplate(in *CurdPreviewInput) (err error) {
 	if in.In.GenTemplate < 0 || in.In.GenTemplate >= len(in.Config.Application.Crud.Templates) {
 		return gerror.New("没有找到生成模板的配置，请检查！")
@@ -253,12 +268,8 @@ func initTemplate(in *CurdPreviewInput) (err error) {
 	}
 	templateCopy := *template
 
-	// api前缀
-	apiPrefix := gstr.LcFirst(in.In.VarName)
-	if templateCopy.IsAddon {
-		apiPrefix = in.In.AddonName + "/" + apiPrefix
-	}
-	in.options.ApiPrefix = apiPrefix
+	// API paths are relative to the mounted router group.
+	in.options.ApiPrefix, in.options.RoutePrefix = curdAPIPrefixes(&templateCopy, in.In.VarName, in.In.AddonName)
 
 	if err = checkCurdPath(&templateCopy, in.In.AddonName); err != nil {
 		return
@@ -453,7 +464,8 @@ func (l *gCurd) loadView(ctx context.Context, in *CurdPreviewInput) (err error) 
 		"importController": importController,                                            // 导入控制器包
 		"importService":    importService,                                               // 导入业务服务
 		"importWebApi":     in.options.ImportWebApi,                                     // 导入webApi
-		"apiPrefix":        in.options.ApiPrefix,                                        // api前缀
+		"apiPrefix":        in.options.ApiPrefix,                                        // API URL and permission prefix
+		"routePrefix":      in.options.RoutePrefix,                                      // Path relative to the mounted router group
 		"componentPrefix":  componentPrefix,                                             // vue子组件前缀
 		"in":               in.In,                                                       // 在模版中使用`in`参数,如:插件目录名称
 	})

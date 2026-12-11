@@ -1,7 +1,7 @@
 import { RouteLocationRaw } from 'vue-router';
 import router from '@/router';
 import { PageEnum } from '@/enums/pageEnum';
-import { useTabsViewStore } from '@/store/modules/tabsView';
+import { isExcludedTabRoute, useTabsViewStore } from '@/store/modules/tabsView';
 
 /**
  * 将对象添加当作参数拼接到URL上面
@@ -76,15 +76,21 @@ export function parseImageList(value: string | string[] | null | undefined): str
     .filter(Boolean);
 }
 
-// 返回上一页
+// Vue Router 会在本标签页的后台导航历史中保存上一页地址。
 export function goBackOrToPage(to: RouteLocationRaw): void {
-  if (router.currentRoute.value.matched.length > 0) {
-    router.go(-1);
-  } else {
-    router.push(to).catch((e) => {
-      console.log('返回上一页失败:', e);
-    });
+  const back = router.options.history.state.back;
+  if (typeof back === 'string' && /^\/(?!\/)/.test(back)) {
+    const previous = router.resolve(back);
+    if (previous.path === PageEnum.BASE_HOME || !isExcludedTabRoute(previous)) {
+      router.back();
+      return;
+    }
   }
+  const fallback =
+    typeof to === 'object' && 'name' in to && to.name && !router.hasRoute(to.name)
+      ? PageEnum.BASE_HOME
+      : to;
+  void router.replace(fallback);
 }
 
 /** 校验登录回跳地址。query 已由路由解码，保留原始参数编码，避免二次解码。 */

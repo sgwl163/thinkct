@@ -61,15 +61,13 @@
 </template>
 
 <script lang="ts" setup>
-  import { ref, computed, watch, onMounted, h } from 'vue';
+  import { ref, computed, watch, h } from 'vue';
   import type { MenuOption } from 'naive-ui';
   import { useRoute, useRouter } from 'vue-router';
   import { useAsyncRouteStore } from '@/store/modules/asyncRoute';
   import { useProjectSettingStore } from '@/store/modules/projectSetting';
   import { useUserStore } from '@/store/modules/user';
   import { useDesignSettingStore } from '@/store/modules/designSetting';
-  import { generatorMenu } from '@/utils';
-  import { cloneDeep } from 'lodash-es';
   import { MenuOutlined } from '@vicons/antd';
 
   const _props = defineProps({
@@ -88,8 +86,10 @@
   const designStore = useDesignSettingStore();
   const activeFirstMenu = ref<string>('');
   const selectedKeys = ref<string>(currentRoute.name as string);
-  const firstLevelMenus = ref<any[]>([]);
-  const secondLevelMenus = ref<any[]>([]);
+  const firstLevelMenus = computed(() => asyncRouteStore.visibleMenus);
+  const secondLevelMenus = computed(
+    () => firstLevelMenus.value.find((menu) => menu.key === activeFirstMenu.value)?.children || []
+  );
   const openKeys = ref<string[]>([]);
   const inverted = computed(() => {
     return ['dark', 'header-dark'].includes(settingStore.navTheme);
@@ -112,115 +112,12 @@
     return activeMenu || (currentRoute.name as string);
   });
 
-  // 获取所有菜单（缓存，避免重复调用）
-  const getAllMenus = () => {
-    return cloneDeep(generatorMenu(asyncRouteStore.getMenus));
-  };
-
-  // 更新 openKeys，根据当前路由查找父菜单项
-  function updateOpenKeys() {
-    const allMenus = getAllMenus();
-    const activeMenuObj = allMenus.find((m) => m.key === activeFirstMenu.value);
-    const currentRouteName = getCurrentRouteName.value;
-
-    if (activeMenuObj?.children) {
-      // 查找当前路由在哪个二级菜单项的子菜单中
-      const parentMenu = activeMenuObj.children.find((child: any) => {
-        if (child.key === currentRouteName) {
-          return false;
-        }
-        // 检查子菜单的子菜单
-        return child.children?.some((subChild: any) => subChild.key === currentRouteName);
-      });
-      openKeys.value = parentMenu?.key ? [parentMenu.key] : [];
-    } else {
-      openKeys.value = [];
-    }
-  }
-
-  // 根据当前路由查找对应的一级菜单
-  function findActiveFirstMenu(allMenus: any[]): string {
-    if (firstLevelMenus.value.length === 0) {
-      return '';
-    }
-
-    const targetRouteName = getCurrentRouteName.value;
-
-    // 查找包含当前路由的一级菜单
-    for (const menu of allMenus) {
-      if (menu.key === targetRouteName) {
-        return menu.key;
-      }
-
-      // 检查一级菜单的子菜单中是否包含当前路由
-      if (menu.children && menu.children.length > 0) {
-        const directChild = menu.children.find((child: any) => child.key === targetRouteName);
-        if (directChild) {
-          return menu.key;
-        }
-
-        // 检查子菜单的子菜单（三级菜单）
-        for (const child of menu.children) {
-          if (child.children && child.children.length > 0) {
-            const grandChild = child.children.find(
-              (subChild: any) => subChild.key === targetRouteName
-            );
-            if (grandChild) {
-              return menu.key;
-            }
-          }
-        }
-      }
-    }
-
-    // 如果没找到，返回当前激活的一级菜单或第一个菜单
-    return activeFirstMenu.value || firstLevelMenus.value[0]?.key || '';
-  }
-
-  // 更新菜单
-  function updateMenu() {
-    const allMenus = getAllMenus();
-    firstLevelMenus.value = allMenus.map((menu) => ({
-      key: menu.key,
-      label: menu.label,
-      icon: menu.icon,
-    }));
-
-    // 根据当前路由更新激活的一级菜单
-    const foundFirstMenu = findActiveFirstMenu(allMenus);
-    if (foundFirstMenu) {
-      activeFirstMenu.value = foundFirstMenu;
-    } else if (!activeFirstMenu.value && firstLevelMenus.value.length > 0) {
-      // 如果没找到且当前没有激活的一级菜单，使用第一个
-      activeFirstMenu.value = firstLevelMenus.value[0].key;
-    }
-
-    // 更新二级菜单
-    const activeMenu = allMenus.find((m) => m.key === activeFirstMenu.value);
-    secondLevelMenus.value = activeMenu?.children || [];
-  }
-
-  // 选择一级菜单
   function selectFirstMenu(menu: any) {
     activeFirstMenu.value = menu.key;
-    const allMenus = getAllMenus();
-    const activeMenu = allMenus.find((m) => m.key === menu.key);
-    secondLevelMenus.value = activeMenu?.children || [];
-
-    if (!secondLevelMenus.value || secondLevelMenus.value.length === 0) {
-      clickMenuItem(menu.key);
-      openKeys.value = [];
-    } else {
-      if (secondLevelMenus.value[0]?.children?.length > 0 && secondLevelMenus.value[0].key) {
-        openKeys.value = [secondLevelMenus.value[0].key];
-        if (secondLevelMenus.value[0].children[0]?.key) {
-          clickMenuItem(secondLevelMenus.value[0].children[0].key);
-        }
-      } else if (secondLevelMenus.value[0]) {
-        openKeys.value = [];
-        clickMenuItem(secondLevelMenus.value[0].key);
-      }
-    }
+    const first = menu.children?.[0];
+    const child = first?.children?.[0];
+    openKeys.value = child ? [first.key] : [];
+    clickMenuItem(child?.key || first?.key || menu.key);
   }
 
   function renderCollapsedIcon(option: MenuOption) {
@@ -238,19 +135,26 @@
   }
 
   watch(
-    () => currentRoute.fullPath,
+    [() => currentRoute.fullPath, firstLevelMenus],
     () => {
-      selectedKeys.value = getCurrentRouteName.value;
-      updateMenu();
-      updateOpenKeys();
-    }
+      const key = getCurrentRouteName.value;
+      selectedKeys.value = key;
+      const group = firstLevelMenus.value.find(
+        (menu) =>
+          menu.key === key ||
+          menu.children?.some(
+            (child) => child.key === key || child.children?.some((page) => page.key === key)
+          )
+      );
+      activeFirstMenu.value =
+        group?.key || activeFirstMenu.value || firstLevelMenus.value[0]?.key || '';
+      const parent = secondLevelMenus.value.find(
+        (child) => child.key !== key && child.children?.some((page) => page.key === key)
+      );
+      openKeys.value = parent ? [parent.key] : [];
+    },
+    { immediate: true }
   );
-
-  onMounted(() => {
-    updateMenu();
-    selectedKeys.value = getCurrentRouteName.value;
-    updateOpenKeys();
-  });
 </script>
 
 <style lang="less" scoped>

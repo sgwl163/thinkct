@@ -47,6 +47,7 @@ type AdminMenuColumns struct {
 	Status         string // 菜单状态
 	UpdatedAt      string // 更新时间
 	CreatedAt      string // 创建时间
+	GenCodesId     string // 生成配置归属ID
 }
 
 // adminMenuColumns holds the columns for the table hg_admin_menu.
@@ -77,6 +78,7 @@ var adminMenuColumns = AdminMenuColumns{
 	Status:         "status",
 	UpdatedAt:      "updated_at",
 	CreatedAt:      "created_at",
+	GenCodesId:     "gen_codes_id",
 }
 
 // NewAdminMenuDao creates and returns a new DAO object for table data access.

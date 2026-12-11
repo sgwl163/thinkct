@@ -16,7 +16,7 @@ import (
 
 // ListReq 查询@{.tableComment}列表
 type ListReq struct {
-	g.Meta `path:"/@{.varName | LcFirst}/list" method:"get" tags:"@{.tableComment}" summary:"获取@{.tableComment}列表"`
+	g.Meta `path:"/@{.routePrefix}/list" method:"get" tags:"@{.tableComment}" summary:"获取@{.tableComment}列表"`
 	@{.templateGroup}in.@{.varName}ListInp
 }
 
@@ -27,7 +27,7 @@ type ListRes struct {
 @{ if eq .options.Step.HasExport true }
 // ExportReq 导出@{.tableComment}列表
 type ExportReq struct {
-	g.Meta `path:"/@{.varName | LcFirst}/export" method:"get" tags:"@{.tableComment}" summary:"导出@{.tableComment}列表"`
+	g.Meta `path:"/@{.routePrefix}/export" method:"get" tags:"@{.tableComment}" summary:"导出@{.tableComment}列表"`
 	@{.templateGroup}in.@{.varName}ListInp
 }
 
@@ -36,7 +36,7 @@ type ExportRes struct{}
 @{ if or (eq .options.Step.HasView true) (eq .options.Step.HasEdit true) }
 // ViewReq 获取@{.tableComment}指定信息
 type ViewReq struct {
-	g.Meta `path:"/@{.varName | LcFirst}/view" method:"get" tags:"@{.tableComment}" summary:"获取@{.tableComment}指定信息"`
+	g.Meta `path:"/@{.routePrefix}/view" method:"get" tags:"@{.tableComment}" summary:"获取@{.tableComment}指定信息"`
 	@{.templateGroup}in.@{.varName}ViewInp
 }
 
@@ -47,7 +47,7 @@ type ViewRes struct {
 @{ if eq .options.Step.HasEdit true }
 // EditReq 修改/新增@{.tableComment}
 type EditReq struct {
-	g.Meta `path:"/@{.varName | LcFirst}/edit" method:"post" tags:"@{.tableComment}" summary:"修改/新增@{.tableComment}"`
+	g.Meta `path:"/@{.routePrefix}/edit" method:"post" tags:"@{.tableComment}" summary:"修改/新增@{.tableComment}"`
 	@{.templateGroup}in.@{.varName}EditInp
 }
 
@@ -56,7 +56,7 @@ type EditRes struct{}
 @{ if eq .options.Step.HasDel true }
 // DeleteReq 删除@{.tableComment}
 type DeleteReq struct {
-	g.Meta `path:"/@{.varName | LcFirst}/delete" method:"post" tags:"@{.tableComment}" summary:"删除@{.tableComment}"`
+	g.Meta `path:"/@{.routePrefix}/delete" method:"post" tags:"@{.tableComment}" summary:"删除@{.tableComment}"`
 	@{.templateGroup}in.@{.varName}DeleteInp
 }
 
@@ -65,7 +65,7 @@ type DeleteRes struct{}
 @{ if and (eq .options.Step.HasEdit true) (eq .options.Step.HasMaxSort true) }
 // MaxSortReq 获取@{.tableComment}最大排序
 type MaxSortReq struct {
-	g.Meta `path:"/@{.varName | LcFirst}/maxSort" method:"get" tags:"@{.tableComment}" summary:"获取@{.tableComment}最大排序"`
+	g.Meta `path:"/@{.routePrefix}/maxSort" method:"get" tags:"@{.tableComment}" summary:"获取@{.tableComment}最大排序"`
 	@{.templateGroup}in.@{.varName}MaxSortInp
 }
 
@@ -76,7 +76,7 @@ type MaxSortRes struct {
 @{ if eq .options.Step.HasStatus true }
 // StatusReq 更新@{.tableComment}状态
 type StatusReq struct {
-	g.Meta `path:"/@{.varName | LcFirst}/status" method:"post" tags:"@{.tableComment}" summary:"更新@{.tableComment}状态"`
+	g.Meta `path:"/@{.routePrefix}/status" method:"post" tags:"@{.tableComment}" summary:"更新@{.tableComment}状态"`
 	@{.templateGroup}in.@{.varName}StatusInp
 }
 
@@ -85,7 +85,7 @@ type StatusRes struct{}
 @{ if eq .options.Step.HasSwitch true }
 // SwitchReq 更新@{.tableComment}开关状态
 type SwitchReq struct {
-	g.Meta `path:"/@{.varName | LcFirst}/switch" method:"post" tags:"@{.tableComment}" summary:"更新@{.tableComment}状态"`
+	g.Meta `path:"/@{.routePrefix}/switch" method:"post" tags:"@{.tableComment}" summary:"更新@{.tableComment}状态"`
 	@{.templateGroup}in.@{.varName}SwitchInp
 }
 
@@ -94,7 +94,7 @@ type SwitchRes struct{}
 @{ if eq .options.Step.IsTreeTable true }
 // TreeOptionReq 获取@{.tableComment}关系树选项
 type TreeOptionReq struct {
-	g.Meta `path:"/@{.varName | LcFirst}/treeOption" method:"get" tags:"@{.tableComment}" summary:"获取@{.tableComment}关系树选项"`
+	g.Meta `path:"/@{.routePrefix}/treeOption" method:"get" tags:"@{.tableComment}" summary:"获取@{.tableComment}关系树选项"`
 }
 
 type TreeOptionRes []tree.Node

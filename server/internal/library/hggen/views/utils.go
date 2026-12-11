@@ -174,27 +174,6 @@ func checkCurdPath(temp *model.GenerateAppCrudTemplate, addonName string) (err e
 		return gerror.Newf("生成模板配置参数'TemplatePath'路径不存在:%s", temp.TemplatePath)
 	}
 
-	outputPaths := []struct {
-		name string
-		path string
-	}{
-		{"ApiPath", temp.ApiPath},
-		{"InputPath", temp.InputPath},
-		{"ControllerPath", temp.ControllerPath},
-		{"LogicPath", temp.LogicPath},
-		{"RouterPath", temp.RouterPath},
-		{"SqlPath", temp.SqlPath},
-		{"WebApiPath", temp.WebApiPath},
-		{"WebViewsPath", temp.WebViewsPath},
-	}
-	for _, outputPath := range outputPaths {
-		if gfile.Exists(outputPath.path) {
-			continue
-		}
-		if err = gfile.Mkdir(outputPath.path); err != nil {
-			return gerror.Wrapf(err, "创建生成模板配置参数'%s'路径失败:%s", outputPath.name, outputPath.path)
-		}
-	}
 	return
 }
 

@@ -86,11 +86,20 @@
     provide,
     watch,
     onMounted,
+    onBeforeUnmount,
     nextTick,
   } from 'vue';
-  import { useRoute, useRouter } from 'vue-router';
+  import {
+    isNavigationFailure,
+    NavigationFailureType,
+    useRoute,
+    useRouter,
+    type RouteLocationNormalized,
+    type RouteRecordRaw,
+  } from 'vue-router';
+  import { Layout, ParentLayout } from '@/router/constant';
   import { storage } from '@/utils/Storage';
-  import { TABS_ROUTES } from '@/store/mutation-types';
+  import { ACCESS_TOKEN, TABS_ROUTES } from '@/store/mutation-types';
   import { useTabsViewStore, isExcludedTabRoute } from '@/store/modules/tabsView';
   import { useAsyncRouteStore } from '@/store/modules/asyncRoute';
   import { RouteItem } from '@/store/modules/tabsView';
@@ -236,30 +245,44 @@
         ];
       });
 
-      let cacheRoutes: RouteItem[] = [];
-      const simpleRoute = getSimpleRoute(route);
-      try {
-        const routesStr = storage.get(TABS_ROUTES) as string | null | undefined;
-        cacheRoutes = routesStr ? JSON.parse(routesStr) : [simpleRoute];
-      } catch (e) {
-        cacheRoutes = [simpleRoute];
-      }
-
-      // 清理重定向路由历史缓存，避免刷新后将 RedirectSon 恢复为标签页
-      cacheRoutes = cacheRoutes.filter((cacheRoute) => !isExcludedTabRoute(cacheRoute));
-
-      // 将最新的路由信息同步到 localStorage 中
-      const routes = router.getRoutes();
-      cacheRoutes.forEach((cacheRoute) => {
-        const route = routes.find((route) => route.path === cacheRoute.path);
-        if (route) {
-          cacheRoute.meta = route.meta || cacheRoute.meta;
-          cacheRoute.name = (route.name || cacheRoute.name) as string;
+      const authorizedNames = computed(() => {
+        const names = new Set<RouteRecordRaw['name']>();
+        function visit(routes: RouteRecordRaw[]) {
+          for (const record of routes) {
+            const component = record.component || record.components?.default;
+            if (record.name && component && component !== Layout && component !== ParentLayout) {
+              names.add(record.name);
+            }
+            if (record.children) visit(record.children);
+          }
         }
+        visit(asyncRouteStore.getMenus);
+        return names;
       });
 
-      // 初始化标签页
-      tabsViewStore.initTabs(cacheRoutes);
+      function addContentTab(target: RouteLocationNormalized) {
+        if (isExcludedTabRoute(target) || !authorizedNames.value.has(target.name)) return false;
+        return tabsViewStore.addTabs(getSimpleRoute(target));
+      }
+
+      function restoreTabs() {
+        let cached: unknown;
+        try {
+          cached = JSON.parse(storage.get(TABS_ROUTES) || '[]');
+        } catch {
+          return;
+        }
+        if (!Array.isArray(cached)) return;
+
+        for (const entry of cached) {
+          const fullPath = entry?.fullPath;
+          if (typeof fullPath !== 'string' || !/^\/(?!\/)/.test(fullPath)) continue;
+          addContentTab(router.resolve(fullPath));
+        }
+      }
+
+      tabsViewStore.initTabs([]);
+      restoreTabs();
 
       //监听滚动条
       function onScroll(e) {
@@ -298,17 +321,24 @@
       watch(
         () => route.fullPath,
         (to) => {
-          if (isExcludedTabRoute(route)) return;
+          if (!addContentTab(route)) return;
           state.activeKey = to;
-          tabsViewStore.addTabs(getSimpleRoute(route));
           updateNavScroll(true);
         },
         { immediate: true }
       );
 
-      // 在页面关闭或刷新之前，保存数据
-      window.addEventListener('beforeunload', () => {
-        storage.set(TABS_ROUTES, JSON.stringify(tabsList.value));
+      // 仅当前登录会话可以保存标签，避免注销或其他标签页切换账号后写回旧缓存。
+      const sessionToken = storage.get(ACCESS_TOKEN);
+      function saveTabs() {
+        if (sessionToken && storage.get(ACCESS_TOKEN) === sessionToken) {
+          storage.set(TABS_ROUTES, JSON.stringify(tabsList.value));
+        }
+      }
+      window.addEventListener('beforeunload', saveTabs);
+      onBeforeUnmount(() => {
+        window.removeEventListener('beforeunload', saveTabs);
+        window.removeEventListener('scroll', onScroll, true);
       });
 
       // 关闭当前页面
@@ -322,7 +352,7 @@
         if (state.activeKey === route.fullPath) {
           const currentRoute = tabsList.value[Math.max(0, tabsList.value.length - 1)];
           state.activeKey = currentRoute.fullPath;
-          router.push(currentRoute);
+          router.push(currentRoute.fullPath);
         }
         updateNavScroll();
       };
@@ -334,6 +364,7 @@
         router.push({
           path: '/redirect' + full.path,
           query: full.query,
+          hash: full.hash,
         });
       };
 
@@ -365,9 +396,12 @@
       };
 
       // 关闭全部
-      const closeAll = () => {
+      const closeAll = async () => {
+        const failure = await router.replace(PageEnum.BASE_HOME);
+        if (failure && !isNavigationFailure(failure, NavigationFailureType.duplicated)) return;
         tabsViewStore.closeAllTabs();
-        router.replace(PageEnum.BASE_HOME);
+        // 已在首页时不会触发路由监听，仍需恢复实际命中的内容标签。
+        addContentTab(router.currentRoute.value);
         updateNavScroll();
       };
 
@@ -406,7 +440,7 @@
           (amplitude < 0 && currentScroll + amplitude <= value)
             ? value
             : currentScroll + amplitude;
-        navScroll.value && navScroll.value.scrollTo(scrollWidth, 0);
+        navScroll.value?.scrollTo(scrollWidth, 0);
         if (scrollWidth === value) return;
         return window.requestAnimationFrame(() => scrollTo(value, amplitude));
       }
@@ -449,7 +483,7 @@
             [...tagList].forEach((tag: HTMLElement) => {
               // fix SyntaxError
               if (tag.id === `tag${state.activeKey.split('/').join('\/')}`) {
-                tag.scrollIntoView && tag.scrollIntoView();
+                tag.scrollIntoView?.();
               }
             });
           }
@@ -464,7 +498,7 @@
 
       function handleContextMenu(e, item) {
         e.preventDefault();
-        isCurrent.value = PageEnum.BASE_HOME_REDIRECT === item.path;
+        isCurrent.value = Boolean(item.meta.affix);
         state.showDropdown = false;
         nextTick().then(() => {
           state.showDropdown = true;
@@ -482,7 +516,7 @@
         const { fullPath } = e;
         if (fullPath === route.fullPath) return;
         state.activeKey = fullPath;
-        go(e, true);
+        go(fullPath, true);
       }
 
       //删除tab

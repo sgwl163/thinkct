@@ -36,4 +36,5 @@ type AdminMenu struct {
 	Status         int         `json:"status"         orm:"status"          description:"菜单状态"`
 	UpdatedAt      *gtime.Time `json:"updatedAt"      orm:"updated_at"      description:"更新时间"`
 	CreatedAt      *gtime.Time `json:"createdAt"      orm:"created_at"      description:"创建时间"`
+	GenCodesId     int64       `json:"genCodesId"     orm:"gen_codes_id"    description:"生成配置归属ID"`
 }

@@ -46,12 +46,10 @@ type (
 		View(ctx context.Context, in *webin.ChannelViewInp) (res *webin.ChannelViewModel, err error)
 		// Status 更新栏目管理状态
 		Status(ctx context.Context, in *webin.ChannelStatusInp) (err error)
-		// PageView 获取单页内容
-		PageView(ctx context.Context, in *webin.ChannelPageViewInp) (*webin.ChannelPageViewModel, error)
-		// PageEdit 保存单页内容
-		PageEdit(ctx context.Context, in *webin.ChannelPageEditInp) error
 		// TreeOption 获取栏目管理关系树选项
 		TreeOption(ctx context.Context, modelName string) (nodes []tree.Node, err error)
+		PageView(ctx context.Context, in *webin.ChannelPageViewInp) (*webin.ChannelPageViewModel, error)
+		PageEdit(ctx context.Context, in *webin.ChannelPageEditInp) error
 	}
 	IWebFeedback interface {
 		// Model 留言管理ORM模型

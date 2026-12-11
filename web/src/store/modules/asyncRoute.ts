@@ -2,6 +2,7 @@ import { toRaw, unref } from 'vue';
 import { defineStore } from 'pinia';
 import { RouteRecordRaw } from 'vue-router';
 import { store } from '@/store';
+import { generatorMenu } from '@/utils';
 import { asyncRoutes, constantRouter } from '@/router';
 import { generatorDynamicRouter } from '@/router/generator-routers';
 import { useProjectSetting } from '@/hooks/setting/useProjectSetting';
@@ -59,6 +60,7 @@ export const useAsyncRouteStore = defineStore({
     isDynamicAddedRoute: false,
   }),
   getters: {
+    visibleMenus: (state) => generatorMenu(state.menus),
     getMenus(): RouteRecordRaw[] {
       return this.menus;
     },

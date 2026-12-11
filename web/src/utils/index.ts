@@ -15,7 +15,6 @@ import {
 import { EllipsisHorizontalCircleOutline } from '@vicons/ionicons5';
 import { PageEnum } from '@/enums/pageEnum';
 import { isArray, isJsonString, isNullObject, isObject } from './is/index';
-import { cloneDeep } from 'lodash-es';
 import { VNode } from 'vue';
 import { DictType, useDictStore } from '@/store/modules/dict';
 import { fallbackSrc } from '@/utils/hotgo';
@@ -236,117 +235,14 @@ export function renderHtmlTooltip(content: string) {
 /**
  * 递归组装菜单格式
  */
-export function generatorMenu(routerMap: Array<any>) {
-  return filterRouter(routerMap).map((item) => {
-    const isRoot = isRootRouter(item);
-    const info = isRoot ? item.children[0] : item;
-    const currentMenu = {
-      ...info,
-      ...info.meta,
-      label: info.meta?.title,
-      key: info.name,
-      icon: isRoot ? item.meta?.icon : info.meta?.icon,
-    };
-    // 是否有子菜单，并递归处理
-    if (info.children && info.children.length > 0) {
-      // Recursion
-      currentMenu.children = generatorMenu(info.children);
-
-      // 当生成后子集为空，则删除子集空数组，否则加载时仍为目录格式！
-      if (currentMenu.children.length === 0) {
-        delete currentMenu.children;
-      }
-    }
-    return currentMenu;
+export function generatorMenu(routerMap: any[]): any[] {
+  return filterRouter(routerMap).map((route) => {
+    const menu = { ...route, ...route.meta, key: route.name, label: route.meta?.title };
+    const children = route.children?.length && generatorMenu(route.children);
+    if (children?.length) menu.children = children;
+    else delete menu.children;
+    return menu;
   });
-}
-
-/**
- * 混合菜单
- * */
-export function generatorMenuMix(routerMap: Array<any>, routerName: string, location: string) {
-  const cloneRouterMap = cloneDeep(routerMap);
-  const newRouter = filterRouter(cloneRouterMap);
-  if (location === 'header') {
-    const firstRouter: any[] = [];
-    newRouter.forEach((item) => {
-      const isRoot = isRootRouter(item);
-      const info = isRoot ? item.children[0] : item;
-      info.children = undefined;
-      const currentMenu = {
-        ...info,
-        ...info.meta,
-        label: info.meta?.title,
-        key: info.name,
-      };
-      firstRouter.push(currentMenu);
-    });
-    return firstRouter;
-  } else {
-    return getChildrenRouter(newRouter.filter((item) => item.name === routerName));
-  }
-}
-
-/**
- * 递归组装子菜单
- * */
-export function getChildrenRouter(routerMap: Array<any>) {
-  return filterRouter(routerMap).map((item) => {
-    const isRoot = isRootRouter(item);
-    const info = isRoot ? item.children[0] : item;
-    const currentMenu = {
-      ...info,
-      ...info.meta,
-      label: info.meta?.title,
-      key: info.name,
-    };
-    // 是否有子菜单，并递归处理
-    if (info.children && info.children.length > 0) {
-      // Recursion
-      currentMenu.children = getChildrenRouter(info.children);
-      // 隐藏子页面过滤后，空数组会让 Naive UI 仍按目录处理，无法触发菜单选择。
-      if (currentMenu.children.length === 0) {
-        delete currentMenu.children;
-      }
-    }
-    return currentMenu;
-  });
-}
-
-/**
- * 判断根路由 Router
- * */
-export function isRootRouter(item) {
-  if (item.meta?.alwaysShow != true && item.children?.length === 0) {
-    return true;
-  }
-
-  // if (item.meta?.alwaysShow != true) {
-  //   if (item.children?.length > 0) {
-  //     // 如果存在子级。且只要有一个不是隐藏状态的，则判断不是跟路由
-  //     for (let i = 0; i < item.children.length; i++) {
-  //       if (item.children[i]?.hidden == false) {
-  //         return false;
-  //       }
-  //     }
-  //
-  //     return true;
-  //   }
-  // }
-
-  return false;
-}
-
-/**
- * 强制根路由转换
- * @param item
- */
-export function mandatoryRootConvert(item) {
-  if (item.meta?.isRoot === true) {
-  }
-
-  // 默认
-  return item.children[0];
 }
 
 /**
