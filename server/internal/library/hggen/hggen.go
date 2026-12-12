@@ -85,6 +85,14 @@ func ServiceWithCfg(ctx context.Context, cfg ...genservice.CGenServiceInput) (er
 	return
 }
 
+// ServiceForAddon 兼容历史插件直接在 logic 根包注册服务的布局。
+func ServiceForAddon(ctx context.Context, name string, cfg genservice.CGenServiceInput) error {
+	if views.FlatLogic(name) {
+		return (genservice.CGenService{}).FlatService(cfg)
+	}
+	return ServiceWithCfg(ctx, cfg)
+}
+
 // TableColumns 获取指定表生成字段列表
 func TableColumns(ctx context.Context, in *sysin.GenCodesColumnListInp) (fields []*sysin.GenCodesColumnListModel, err error) {
 	return views.DoTableColumns(ctx, in, GetDaoConfig(in.Name))
@@ -191,8 +199,14 @@ func GenTypeSelect(ctx context.Context) (res sysin.GenTypeSelects, err error) {
 			if err != nil {
 				return
 			}
+			if km == consts.GenCodesTypeCurd {
+				temps = views.CrudTemplates(temps)
+			}
 			if len(temps) > 0 {
 				for index, temp := range temps {
+					if temp == nil || (km == consts.GenCodesTypeCurd && temp.IsAddon && temp.Group != "addon") {
+						continue
+					}
 					row.Templates = append(row.Templates, &sysin.GenTemplateSelect{
 						Value:   index,
 						Label:   temp.Group,
@@ -265,10 +279,10 @@ func Build(ctx context.Context, in *sysin.GenCodesBuildInp) (err error) {
 	switch in.GenType {
 	case consts.GenCodesTypeCurd, consts.GenCodesTypeTree:
 		pin := &sysin.GenCodesPreviewInp{SysGenCodes: in.SysGenCodes}
-		if pin.GenTemplate < 0 || pin.GenTemplate >= len(genConfig.Application.Crud.Templates) || genConfig.Application.Crud.Templates[pin.GenTemplate] == nil {
-			return gerror.New("生成模板不存在")
+		template, _, err := views.ResolveCrudTemplate(genConfig, &pin.SysGenCodes)
+		if err != nil {
+			return err
 		}
-
 		return views.Curd.DoBuild(ctx, &views.CurdBuildInput{
 			PreviewIn: &views.CurdPreviewInput{
 				In:        pin,
@@ -280,12 +294,12 @@ func Build(ctx context.Context, in *sysin.GenCodesBuildInp) (err error) {
 				cfg := GetServiceConfig()
 
 				// 插件模块，切换到插件下运行gen service
-				if genConfig.Application.Crud.Templates[pin.GenTemplate].IsAddon {
+				if template.IsAddon {
 					// 依然使用配置中的参数，只是将生成路径指向插件模块路径
 					cfg.SrcFolder = "addons/" + pin.AddonName + "/logic"
 					cfg.DstFolder = "addons/" + pin.AddonName + "/service"
 				}
-				err = ServiceWithCfg(ctx, cfg)
+				err = ServiceForAddon(ctx, pin.AddonName, cfg)
 				return
 			}},
 		})

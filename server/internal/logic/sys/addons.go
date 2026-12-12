@@ -10,9 +10,11 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/text/gstr"
 	"hotgo/internal/consts"
+	"hotgo/internal/dao"
 	"hotgo/internal/library/addons"
 	"hotgo/internal/library/casbin"
 	"hotgo/internal/library/dict"
+	"hotgo/internal/model/entity"
 	"hotgo/internal/model/input/form"
 	"hotgo/internal/model/input/sysin"
 	"hotgo/internal/service"
@@ -35,16 +37,19 @@ func (s *sSysAddons) List(ctx context.Context, in *sysin.AddonsListInp) (list []
 		return
 	}
 
-	var (
-		i                  int
-		_, perPage, offset = form.CalPage(in.Page, in.PerPage)
-	)
-
-	for k, skeleton := range sks {
-		ok := k >= offset && i <= perPage
-		if !ok {
-			break
+	var records []*entity.SysAddonsInstall
+	if err = dao.SysAddonsInstall.Ctx(ctx).Scan(&records); err != nil {
+		return nil, 0, gerror.Wrap(err, "读取插件状态失败")
+	}
+	byName := make(map[string]*entity.SysAddonsInstall, len(records))
+	for _, record := range records {
+		if byName[record.Name] != nil {
+			return nil, 0, gerror.New("插件安装记录重复，请核实")
 		}
+		byName[record.Name] = record
+	}
+	_, perPage, offset := form.CalPage(in.Page, in.PerPage)
+	for _, skeleton := range sks {
 		row := new(sysin.AddonsListModel)
 		row.Skeleton = *skeleton
 
@@ -60,11 +65,7 @@ func (s *sSysAddons) List(ctx context.Context, in *sysin.AddonsListInp) (list []
 			}
 		}
 
-		install, err := addons.ScanInstall(row.Skeleton.GetModule())
-		if err != nil {
-			continue
-		}
-
+		install := byName[skeleton.Name]
 		if install == nil {
 			row.InstallStatus = consts.AddonsInstallStatusNo
 			row.InstallVersion = "v0.0.0"
@@ -80,16 +81,18 @@ func (s *sSysAddons) List(ctx context.Context, in *sysin.AddonsListInp) (list []
 			}
 		}
 
+		totalCount++
+		if totalCount <= offset || len(list) >= perPage {
+			continue
+		}
 		if row.Skeleton.Logo == "" {
 			row.Skeleton.Logo = consts.AddonsGroupIconMap[row.Skeleton.Group]
 		}
 
 		row.GroupName = dict.GetOptionLabel(consts.AddonsGroupOptions, row.Skeleton.Group)
 		list = append(list, row)
-		i++
 	}
 
-	totalCount = len(sks)
 	return
 }
 

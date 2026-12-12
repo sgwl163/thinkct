@@ -194,12 +194,32 @@ func (s *sAdminMenu) GetMenuList(ctx context.Context, memberId int64) (res *role
 			return nil, err
 		}
 		if len(menuIds) > 0 {
-			pidList, err := dao.AdminMenu.Ctx(ctx).Fields(dao.AdminMenu.Columns().Pid).WhereIn(dao.AdminMenu.Columns().Id, menuIds).Group("pid").Array()
-			if err != nil {
-				return nil, err
+			// Include every ancestor of an assigned menu so nested addon menus remain
+			// connected to the root when a role is assigned only the page or module.
+			allowed := make(map[string]struct{}, len(menuIds))
+			frontier := menuIds
+			for _, id := range menuIds {
+				allowed[gconv.String(id)] = struct{}{}
 			}
-			if len(pidList) > 0 {
-				menuIds = append(pidList, menuIds...)
+			for len(frontier) > 0 {
+				pidList, err := dao.AdminMenu.Ctx(ctx).Fields(dao.AdminMenu.Columns().Pid).WhereIn(dao.AdminMenu.Columns().Id, frontier).Group("pid").Array()
+				if err != nil {
+					return nil, err
+				}
+				next := make(gdb.Array, 0, len(pidList))
+				for _, pid := range pidList {
+					if pid.IsEmpty() || pid.Int64() <= 0 {
+						continue
+					}
+					key := pid.String()
+					if _, exists := allowed[key]; exists {
+						continue
+					}
+					allowed[key] = struct{}{}
+					next = append(next, pid)
+				}
+				menuIds = append(menuIds, next...)
+				frontier = next
 			}
 		}
 		mod = mod.Where(dao.AdminMenu.Columns().Id, menuIds)
@@ -244,8 +264,8 @@ func (s *sAdminMenu) LoginPermissions(ctx context.Context, memberId int64) (list
 	var (
 		allPermissions []*Permissions
 		mod            = dao.AdminMenu.Ctx(ctx).Fields(dao.AdminMenu.Columns().Permissions).
-			Where(dao.AdminMenu.Columns().Status, consts.StatusEnabled).
-			WhereNot(dao.AdminMenu.Columns().Permissions, "")
+				Where(dao.AdminMenu.Columns().Status, consts.StatusEnabled).
+				WhereNot(dao.AdminMenu.Columns().Permissions, "")
 	)
 
 	// 非超管验证允许的菜单列表

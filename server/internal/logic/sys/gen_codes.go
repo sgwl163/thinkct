@@ -177,6 +177,13 @@ func (s *sSysGenCodes) DeleteBuild(ctx context.Context, in *sysin.GenCodesDelete
 	if record.Id == 0 {
 		return nil, gerror.New("生成配置不存在")
 	}
+	var migration sysin.GenCodesBuildInfo
+	if _, _, err = resolveGeneration(ctx, &record, &migration); err != nil {
+		return nil, err
+	}
+	if migration.SuggestedAddonName != "" {
+		return nil, gerror.New("请先核对推荐插件并保存生成配置，再执行清理")
+	}
 	fingerprint, err := configFingerprint(record)
 	if err != nil {
 		return nil, err
@@ -229,31 +236,7 @@ func (s *sSysGenCodes) refreshBuildServices(ctx context.Context, record *entity.
 	return s.generateBuildServices(ctx, record, template, true, manifest)
 }
 
-func (s *sSysGenCodes) getBuildFiles(ctx context.Context, record *entity.SysGenCodes) (paths []string, err error) {
-	_, selected, err := loadGenerationTemplate(ctx, record)
-	if err != nil {
-		return nil, err
-	}
-	template := *selected
-	if template.IsAddon {
-		if record.AddonName == "" {
-			return nil, gerror.New("插件名称不能为空")
-		}
-		pathsToReplace := []*string{
-			&template.ApiPath,
-			&template.InputPath,
-			&template.ControllerPath,
-			&template.LogicPath,
-			&template.RouterPath,
-			&template.SqlPath,
-			&template.WebApiPath,
-			&template.WebViewsPath,
-		}
-		for _, path := range pathsToReplace {
-			*path = gstr.Replace(*path, "{$name}", record.AddonName)
-		}
-	}
-
+func generationFiles(record *entity.SysGenCodes, template *model.GenerateAppCrudTemplate) (paths []string, err error) {
 	varName := gstr.UcFirst(record.VarName)
 	var columnOps, autoOps []string
 	if record.Options != nil {
@@ -304,8 +287,20 @@ func (s *sSysGenCodes) Edit(ctx context.Context, in *sysin.GenCodesEditInp) (*sy
 	return s.saveGenConfig(ctx, in, template)
 }
 
+func setGenerationIdentity(record *entity.SysGenCodes, template *model.GenerateAppCrudTemplate) error {
+	if record.Options == nil || record.Options.IsNil() {
+		record.Options = gjson.New(g.Map{})
+	}
+	return record.Options.Set("generationTemplate", views.TemplateIdentity{Key: template.Group, Version: 1, Addon: record.AddonName})
+}
+
 // saveGenConfig 对已有记录的修改由调用方持有记录锁。
 func (s *sSysGenCodes) saveGenConfig(ctx context.Context, in *sysin.GenCodesEditInp, template *model.GenerateAppCrudTemplate) (res *sysin.GenCodesEditModel, err error) {
+	if template != nil && in.Id == 0 {
+		if err = setGenerationIdentity(&in.SysGenCodes, template); err != nil {
+			return nil, err
+		}
+	}
 	if err = bindAddonMenuParent(ctx, &in.SysGenCodes, template); err != nil {
 		return nil, err
 	}
@@ -464,42 +459,15 @@ func (s *sSysGenCodes) List(ctx context.Context, in *sysin.GenCodesListInp) (lis
 		return
 	}
 
-	typeSelect, err := hggen.GenTypeSelect(ctx)
-	if err != nil {
-		return
-	}
-
-	getTpGroup := func(row *sysin.GenCodesListModel) string {
-		if row == nil {
-			return ""
-		}
-
-		genType := int(row.GenType)
-		if genType == consts.GenCodesTypeTree {
-			genType = consts.GenCodesTypeCurd
-		}
-
-		for _, v := range typeSelect {
-			if v.Value == genType {
-				for index, template := range v.Templates {
-					if index == row.GenTemplate {
-						return template.Label
-					}
-				}
-			}
-		}
-		return ""
-	}
-
 	if len(list) > 0 {
 		started := time.Now()
 		for _, v := range list {
-			v.GenTemplateGroup = getTpGroup(v)
 			view := &sysin.GenCodesViewModel{SysGenCodes: v.SysGenCodes}
 			if err = s.inspectBuildSummary(ctx, view); err != nil {
 				return
 			}
 			v.SysGenCodes, v.GenCodesBuildInfo = view.SysGenCodes, view.GenCodesBuildInfo
+			v.GenTemplateGroup = view.TemplateKey
 		}
 		g.Log().Debug(ctx, "代码生成列表产物核验完成", g.Map{
 			"count": len(list), "elapsedMs": time.Since(started).Milliseconds(),

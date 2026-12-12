@@ -3,9 +3,11 @@ package sys
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -304,6 +306,16 @@ func (s *sSysGenCodes) inspectLockedBuild(ctx context.Context, row *sysin.GenCod
 		row.BuildMessage = "当前未检测到生成任务，但上次结果尚未确认；请核对服务日志和已有文件，确认中断后可重新提交"
 	}
 	row.BuildSucceeded = row.Status == consts.GenCodesStatusOk
+	_, template, err := resolveGeneration(ctx, &row.SysGenCodes, &row.GenCodesBuildInfo)
+	if err != nil {
+		row.BuildMessage = err.Error()
+		row.CleanupMessage = "无法核实生成模板：" + err.Error()
+		return nil
+	}
+	if row.SuggestedAddonName != "" {
+		row.CleanupMessage = "请先核对推荐插件并保存生成配置，再执行清理"
+		return nil
+	}
 	files, err := inspectBuildArtifacts(row.Id)
 	if err != nil {
 		row.CleanupMessage = fmt.Sprintf("无法核实产物清单：%v", err)
@@ -331,7 +343,7 @@ func (s *sSysGenCodes) inspectLockedBuild(ctx context.Context, row *sysin.GenCod
 		row.CleanupMessage = "此生成类型不支持自动清理产物"
 		return nil
 	}
-	paths, err := s.getBuildFiles(ctx, &row.SysGenCodes)
+	paths, err := generationFiles(&row.SysGenCodes, template)
 	if err != nil {
 		row.BuildMessage = gerror.Current(err).Error()
 		row.CleanupMessage = "无法核实生成目录：" + row.BuildMessage
@@ -377,6 +389,38 @@ func (s *sSysGenCodes) inspectLockedBuild(ctx context.Context, row *sysin.GenCod
 }
 
 func loadGenerationTemplate(ctx context.Context, record *entity.SysGenCodes) (*model.GenerateConfig, *model.GenerateAppCrudTemplate, error) {
+	// 表单可能丢弃不认识的 options 字段；已有记录的模板身份只信任持久化值。
+	if record.Id > 0 {
+		var saved entity.SysGenCodes
+		if err := dao.SysGenCodes.Ctx(ctx).Where(dao.SysGenCodes.Columns().Id, record.Id).Scan(&saved); err != nil {
+			return nil, nil, gerror.Wrap(err, "读取原生成配置失败")
+		}
+		if saved.Id == 0 {
+			return nil, nil, gerror.New("生成配置不存在")
+		}
+		if saved.GenType != record.GenType {
+			return nil, nil, gerror.New("不能更改已有记录的生成类型")
+		}
+		config, t, err := resolveGeneration(ctx, &saved, nil)
+		if err != nil || t == nil {
+			return config, t, err
+		}
+		if record.AddonName != "" && record.AddonName != saved.AddonName {
+			return nil, nil, gerror.New("插件名称与原生成配置不匹配")
+		}
+		record.AddonName, record.GenTemplate = saved.AddonName, saved.GenTemplate
+		if err = setGenerationIdentity(record, t); err != nil {
+			return nil, nil, err
+		}
+		return config, t, nil
+	}
+	if record.Options != nil && record.Options.Contains("generationTemplate") {
+		return nil, nil, gerror.New("新建配置请使用模板选项，不要指定历史模板标识")
+	}
+	return resolveGeneration(ctx, record, nil)
+}
+
+func resolveGeneration(ctx context.Context, record *entity.SysGenCodes, info *sysin.GenCodesBuildInfo) (*model.GenerateConfig, *model.GenerateAppCrudTemplate, error) {
 	if record.GenType != consts.GenCodesTypeCurd && record.GenType != consts.GenCodesTypeTree {
 		return nil, nil, nil
 	}
@@ -384,9 +428,101 @@ func loadGenerationTemplate(ctx context.Context, record *entity.SysGenCodes) (*m
 	if err != nil {
 		return nil, nil, gerror.Wrap(err, "加载生成配置失败")
 	}
-	index := record.GenTemplate
-	if config == nil || index < 0 || index >= len(config.Application.Crud.Templates) || config.Application.Crud.Templates[index] == nil {
-		return nil, nil, gerror.New("生成模板不存在")
+	var manifest *buildArtifactManifest
+	candidate := *record
+	if record.Id > 0 {
+		manifest, err = loadBuildArtifacts(record.Id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if candidate.AddonName == "" && (record.Options == nil || !record.Options.Contains("generationTemplate")) {
+			candidate.AddonName, err = ownedAddonName(manifest)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
 	}
-	return config, config.Application.Crud.Templates[index], nil
+	template, id, err := views.ResolveCrudTemplate(config, &candidate)
+	if err != nil {
+		return nil, nil, err
+	}
+	if manifest != nil {
+		if err = verifyTemplateArtifacts(manifest, id); err != nil {
+			return nil, nil, err
+		}
+		if info != nil && manifest.present {
+			data, err := json.Marshal(manifest.Files)
+			if err != nil {
+				return nil, nil, err
+			}
+			info.TemplateFingerprint = fmt.Sprintf("%x", sha256.Sum256(data))
+		}
+	}
+	if candidate.AddonName != record.AddonName {
+		if info != nil {
+			info.SuggestedAddonName = candidate.AddonName
+		} else {
+			record.AddonName = candidate.AddonName
+		}
+	}
+	if info != nil {
+		info.TemplateKey = id.Key
+		info.LayoutVersion = id.Version
+		info.TemplateMigrationPending = record.Options == nil || !record.Options.Contains("generationTemplate")
+	}
+	return config, template, nil
+}
+
+// ownedAddonName 只从仍可验证摘要的插件源码推断，不依据插件组名或共享 SQL 猜测。
+func ownedAddonName(m *buildArtifactManifest) (string, error) {
+	name := ""
+	for path, file := range m.Files {
+		rest, ok := strings.CutPrefix(path, "addons/")
+		if !ok || file.Hash == "" {
+			continue
+		}
+		addon, _, ok := strings.Cut(rest, "/")
+		if !ok {
+			continue
+		}
+		state, _, err := file.state(path)
+		if err != nil {
+			return "", err
+		}
+		if state != "owned" {
+			continue
+		}
+		if name != "" && name != addon {
+			return "", gerror.New("历史产物属于多个插件，请核对生成配置")
+		}
+		name = addon
+	}
+	return name, nil
+}
+
+func verifyTemplateArtifacts(m *buildArtifactManifest, id views.TemplateIdentity) error {
+	for path, file := range m.Files {
+		if file.LogicScope != nil && *file.LogicScope != id.Addon {
+			return gerror.New("产物服务范围与生成模板不匹配")
+		}
+		// 旧版 SQL 可能位于共享目录，只能按清单和摘要处理，不能据此猜测插件。
+		if strings.HasPrefix(path, "storage/data/generate/") && !strings.HasPrefix(path, "storage/data/generate/addons/") {
+			continue
+		}
+		scope := ""
+		for _, root := range []string{"addons/", "../web/src/api/addons/", "../web/src/views/addons/", "storage/data/generate/addons/"} {
+			if rest, ok := strings.CutPrefix(path, root); ok {
+				var scoped bool
+				scope, _, scoped = strings.Cut(rest, "/")
+				if !scoped && root == "storage/data/generate/addons/" && id.Addon != "" {
+					scope = id.Addon
+				}
+				break
+			}
+		}
+		if scope != id.Addon {
+			return gerror.Newf("产物 %s 与生成模板范围不一致，请核对历史记录", path)
+		}
+	}
+	return nil
 }

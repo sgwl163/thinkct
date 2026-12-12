@@ -12,6 +12,8 @@ import (
 	"hotgo/internal/model/entity"
 	"hotgo/internal/model/input/sysin"
 	"hotgo/utility/tree"
+	"io"
+	"os"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/database/gredis"
@@ -21,6 +23,14 @@ import (
 
 type (
 	ISysAddons interface {
+		ActionPermissions(ctx context.Context) []string
+		MaintenanceEnabled(ctx context.Context) bool
+		Inventory(ctx context.Context, in *sysin.AddonsInventoryInp) (*sysin.AddonsInventoryModel, error)
+		SubmitJob(ctx context.Context, in *sysin.AddonsSubmitJobInp) (*sysin.AddonsJobModel, error)
+		JobStatus(ctx context.Context, in *sysin.AddonsJobStatusInp) (*sysin.AddonsJobModel, error)
+		UploadZip(ctx context.Context, zip io.Reader, size int64) (*sysin.AddonsJobModel, error)
+		ConfirmJob(ctx context.Context, in *sysin.AddonsJobStatusInp) (*sysin.AddonsJobModel, error)
+		DownloadZip(ctx context.Context, in *sysin.AddonsJobStatusInp) (*os.File, error)
 		// List 获取列表
 		List(ctx context.Context, in *sysin.AddonsListInp) (list []*sysin.AddonsListModel, totalCount int, err error)
 		// Build 提交生成
@@ -29,7 +39,7 @@ type (
 		Install(ctx context.Context, in *sysin.AddonsInstallInp) (err error)
 		// Upgrade 更新模块，同时为旧插件补齐缺失菜单。
 		Upgrade(ctx context.Context, in *sysin.AddonsUpgradeInp) (err error)
-		// UnInstall 卸载模块
+		// UnInstall 仅停用插件，保留数据
 		UnInstall(ctx context.Context, in *sysin.AddonsUnInstallInp) (err error)
 	}
 	ISysAddonsConfig interface {

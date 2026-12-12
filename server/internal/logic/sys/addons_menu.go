@@ -25,20 +25,32 @@ type addonWithMenus struct {
 	ctx context.Context
 }
 
+func (m *addonWithMenus) EnsureSchema(ctx context.Context) error {
+	return addons.EnsureSchema(ctx, m.Module)
+}
+
 func (m *addonWithMenus) Ctx() context.Context { return m.ctx }
 
 func (m *addonWithMenus) Install(ctx context.Context) error {
 	if err := m.Module.Install(ctx); err != nil {
 		return err
 	}
-	return syncAddonMenus(ctx, m.GetSkeleton())
+	return m.syncMenus(ctx)
 }
 
 func (m *addonWithMenus) Upgrade(ctx context.Context) error {
 	if err := m.Module.Upgrade(ctx); err != nil {
 		return err
 	}
-	return syncAddonMenus(ctx, m.GetSkeleton())
+	return m.syncMenus(ctx)
+}
+
+func (m *addonWithMenus) syncMenus(ctx context.Context) error {
+	skeleton := m.GetSkeleton()
+	if declaration, ok := addons.GetMenu(skeleton.Name); ok {
+		return syncDeclaredAddonMenus(ctx, skeleton.Name, declaration)
+	}
+	return syncAddonMenus(ctx, skeleton)
 }
 
 // registeredAddon 只使用服务端注册信息，避免信任列表请求携带的标签、路径等字段。

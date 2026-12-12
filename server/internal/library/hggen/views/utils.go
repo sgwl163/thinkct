@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"hotgo/internal/consts"
 	"hotgo/internal/library/hggen/views/gohtml"
-	"hotgo/internal/model"
 	"hotgo/internal/model/input/sysin"
 	"hotgo/utility/convert"
 	"hotgo/utility/simple"
@@ -151,30 +150,6 @@ func importSqlPgsql(ctx context.Context, tx gdb.TX, sqlContent string) error {
 		}
 	}
 	return nil
-}
-
-func checkCurdPath(temp *model.GenerateAppCrudTemplate, addonName string) (err error) {
-	if temp == nil {
-		return gerror.New("生成模板配置不能为空")
-	}
-
-	if temp.IsAddon {
-		temp.TemplatePath = gstr.Replace(temp.TemplatePath, "{$name}", addonName)
-		temp.ApiPath = gstr.Replace(temp.ApiPath, "{$name}", addonName)
-		temp.InputPath = gstr.Replace(temp.InputPath, "{$name}", addonName)
-		temp.ControllerPath = gstr.Replace(temp.ControllerPath, "{$name}", addonName)
-		temp.LogicPath = gstr.Replace(temp.LogicPath, "{$name}", addonName)
-		temp.RouterPath = gstr.Replace(temp.RouterPath, "{$name}", addonName)
-		temp.SqlPath = gstr.Replace(temp.SqlPath, "{$name}", addonName)
-		temp.WebApiPath = gstr.Replace(temp.WebApiPath, "{$name}", addonName)
-		temp.WebViewsPath = gstr.Replace(temp.WebViewsPath, "{$name}", addonName)
-	}
-
-	if !gfile.Exists(temp.TemplatePath) {
-		return gerror.Newf("生成模板配置参数'TemplatePath'路径不存在:%s", temp.TemplatePath)
-	}
-
-	return
 }
 
 // GetModName 获取主包名

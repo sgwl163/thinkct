@@ -84,7 +84,7 @@ func (s *sSysGenCodes) generateBuildServices(ctx context.Context, record *entity
 	} else if err = os.MkdirAll(cfg.DstFolder, 0755); err != nil {
 		return err
 	}
-	if err = hggen.ServiceWithCfg(ctx, cfg); err != nil {
+	if err = hggen.ServiceForAddon(ctx, record.AddonName, cfg); err != nil {
 		return err
 	}
 

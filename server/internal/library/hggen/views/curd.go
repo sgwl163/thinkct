@@ -137,9 +137,10 @@ type OptionsSchemasField struct {
 }
 
 type CurdPreviewInput struct {
-	In           *sysin.GenCodesPreviewInp        // 提交参数
-	DaoConfig    gendao.CGenDaoInput              // 生成dao配置
-	Config       *model.GenerateConfig            // 生成配置
+	In           *sysin.GenCodesPreviewInp // 提交参数
+	DaoConfig    gendao.CGenDaoInput       // 生成dao配置
+	Config       *model.GenerateConfig     // 生成配置
+	template     *model.GenerateAppCrudTemplate
 	view         *gview.View                      // 视图模板
 	content      *sysin.GenCodesPreviewModel      // 页面代码
 	masterFields []*sysin.GenCodesColumnListModel // 主表字段属性
@@ -155,27 +156,7 @@ type CurdBuildInput struct {
 	AfterEvent  CurdBuildEvent    // 后置事件
 }
 
-func cloneGenerateConfig(source *model.GenerateConfig) *model.GenerateConfig {
-	if source == nil {
-		return nil
-	}
-
-	config := *source
-	templates := source.Application.Crud.Templates
-	config.Application.Crud.Templates = make([]*model.GenerateAppCrudTemplate, len(templates))
-	for index, template := range templates {
-		if template == nil {
-			continue
-		}
-		copyTemplate := *template
-		config.Application.Crud.Templates[index] = &copyTemplate
-	}
-	return &config
-}
-
 func (l *gCurd) initInput(ctx context.Context, in *CurdPreviewInput) (err error) {
-	in.Config = cloneGenerateConfig(in.Config)
-
 	// Go identifiers referenced across generated packages must be exported.
 	in.In.VarName = gstr.UcFirst(in.In.VarName)
 
@@ -187,6 +168,9 @@ func (l *gCurd) initInput(ctx context.Context, in *CurdPreviewInput) (err error)
 		return err
 	}
 
+	if err = initTemplate(in); err != nil {
+		return err
+	}
 	// 初始化表字段配置
 	if err = initTableField(ctx, in); err != nil {
 		return err
@@ -204,10 +188,6 @@ func (l *gCurd) initInput(ctx context.Context, in *CurdPreviewInput) (err error)
 		return err
 	}
 
-	// 初始化生成模板
-	if err = initTemplate(in); err != nil {
-		return err
-	}
 	return
 }
 
@@ -258,26 +238,17 @@ func curdAPIPrefixes(template *model.GenerateAppCrudTemplate, varName, addonName
 }
 
 func initTemplate(in *CurdPreviewInput) (err error) {
-	if in.In.GenTemplate < 0 || in.In.GenTemplate >= len(in.Config.Application.Crud.Templates) {
-		return gerror.New("没有找到生成模板的配置，请检查！")
+	t, _, err := ResolveCrudTemplate(in.Config, &in.In.SysGenCodes)
+	if err != nil {
+		return err
 	}
-
-	template := in.Config.Application.Crud.Templates[in.In.GenTemplate]
-	if template == nil {
-		return gerror.New("生成模板配置不能为空")
+	if !gfile.Exists(t.TemplatePath) {
+		return gerror.Newf("生成模板路径不存在:%s", t.TemplatePath)
 	}
-	templateCopy := *template
-
-	// API paths are relative to the mounted router group.
-	in.options.ApiPrefix, in.options.RoutePrefix = curdAPIPrefixes(&templateCopy, in.In.VarName, in.In.AddonName)
-
-	if err = checkCurdPath(&templateCopy, in.In.AddonName); err != nil {
-		return
-	}
-	// Keep resolved addon paths scoped to this generation request.
-	in.Config.Application.Crud.Templates[in.In.GenTemplate] = &templateCopy
-	in.options.TemplateGroup = templateCopy.MasterPackage
-	return
+	in.template = t
+	in.options.ApiPrefix, in.options.RoutePrefix = curdAPIPrefixes(t, in.In.VarName, in.In.AddonName)
+	in.options.TemplateGroup = t.MasterPackage
+	return nil
 }
 
 func initFuncDict(in *CurdPreviewInput) (err error) {
@@ -383,7 +354,7 @@ func initStep(in *CurdPreviewInput) {
 		in.options.Step.IsOptionTreeTable = in.options.Tree.StyleType == consts.GenCodesTreeStyleTypeOption
 	}
 	in.options.Step.HasFuncDict = gstr.InArray(in.options.AutoOps, "genFuncDict")
-	in.options.Step.IsAddon = in.Config.Application.Crud.Templates[in.In.GenTemplate].IsAddon
+	in.options.Step.IsAddon = in.template.IsAddon
 	if in.options.PresetStep.FormGridCols < 1 {
 		in.options.PresetStep.FormGridCols = 1
 	}
@@ -403,7 +374,7 @@ func getPkField(in *CurdPreviewInput) *sysin.GenCodesColumnListModel {
 }
 
 func (l *gCurd) loadView(ctx context.Context, in *CurdPreviewInput) (err error) {
-	temp := in.Config.Application.Crud.Templates[in.In.GenTemplate]
+	temp := in.template
 	view := gview.New()
 	err = view.SetConfigWithMap(g.Map{
 		"Paths":      temp.TemplatePath,
@@ -651,7 +622,7 @@ func (l *gCurd) generateApiContent(ctx context.Context, in *CurdPreviewInput) (e
 		return err
 	}
 
-	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].ApiPath, strings.ToLower(in.In.VarName), strings.ToLower(in.In.VarName)+".go"))
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.template.ApiPath, strings.ToLower(in.In.VarName), strings.ToLower(in.In.VarName)+".go"))
 
 	in.content.Views[name] = genFile
 	return
@@ -678,7 +649,7 @@ func (l *gCurd) generateInputContent(ctx context.Context, in *CurdPreviewInput) 
 		return err
 	}
 
-	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].InputPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.template.InputPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
 
 	in.content.Views[name] = genFile
 	return
@@ -696,12 +667,15 @@ func (l *gCurd) generateControllerContent(ctx context.Context, in *CurdPreviewIn
 		return err
 	}
 
+	if in.template.IsAddon && in.template.MasterPackage == "forum" {
+		genFile.Content = strings.Replace(genFile.Content, "package forum", "package sys", 1)
+	}
 	genFile.Content, err = FormatGo(ctx, name, genFile.Content)
 	if err != nil {
 		return err
 	}
 
-	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].ControllerPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.template.ControllerPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
 
 	in.content.Views[name] = genFile
 	return
@@ -723,12 +697,15 @@ func (l *gCurd) generateLogicContent(ctx context.Context, in *CurdPreviewInput) 
 		return err
 	}
 
+	if in.template.IsAddon && in.template.MasterPackage == "forum" {
+		genFile.Content = strings.Replace(genFile.Content, "package forum", "package sys", 1)
+	}
 	genFile.Content, err = FormatGo(ctx, name, genFile.Content)
 	if err != nil {
 		return err
 	}
 
-	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].LogicPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.template.LogicPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
 
 	in.content.Views[name] = genFile
 	return
@@ -740,6 +717,10 @@ func (l *gCurd) generateRouterContent(ctx context.Context, in *CurdPreviewInput)
 		tplData = g.Map{}
 		genFile = new(sysin.GenFile)
 	)
+	if in.template.IsAddon && in.template.MasterPackage == "forum" {
+		in.view.Assign("templateGroup", "sys")
+		defer in.view.Assign("templateGroup", in.options.TemplateGroup)
+	}
 	genFile.Content, err = in.view.Parse(ctx, name+".template", tplData)
 	if err != nil {
 		return err
@@ -750,7 +731,7 @@ func (l *gCurd) generateRouterContent(ctx context.Context, in *CurdPreviewInput)
 		return err
 	}
 
-	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].RouterPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.template.RouterPath, convert.CamelCaseToUnderline(in.In.VarName)+".go"))
 
 	in.content.Views[name] = genFile
 	return
@@ -769,7 +750,7 @@ func (l *gCurd) generateWebApiContent(ctx context.Context, in *CurdPreviewInput)
 
 	genFile.Content = FormatTs(genFile.Content)
 
-	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebApiPath, gstr.LcFirst(in.In.VarName), "index.ts"))
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.template.WebApiPath, gstr.LcFirst(in.In.VarName), "index.ts"))
 
 	in.content.Views[name] = genFile
 	return
@@ -793,7 +774,7 @@ func (l *gCurd) generateWebModelContent(ctx context.Context, in *CurdPreviewInpu
 
 	genFile.Content = FormatTs(genFile.Content)
 
-	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "model.ts"))
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.template.WebViewsPath, gstr.LcFirst(in.In.VarName), "model.ts"))
 	in.content.Views[name] = genFile
 	return
 }
@@ -816,7 +797,7 @@ func (l *gCurd) generateWebIndexContent(ctx context.Context, in *CurdPreviewInpu
 
 	genFile.Content = FormatVue(genFile.Content)
 
-	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "index.vue"))
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.template.WebViewsPath, gstr.LcFirst(in.In.VarName), "index.vue"))
 	in.content.Views[name] = genFile
 	return
 }
@@ -839,7 +820,7 @@ func (l *gCurd) generateWebEditContent(ctx context.Context, in *CurdPreviewInput
 
 	genFile.Content = FormatVue(genFile.Content)
 
-	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "edit.vue"))
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.template.WebViewsPath, gstr.LcFirst(in.In.VarName), "edit.vue"))
 
 	if !in.options.Step.HasEdit {
 		genFile.Meth = consts.GenCodesBuildIgnore
@@ -868,7 +849,7 @@ func (l *gCurd) generateWebViewContent(ctx context.Context, in *CurdPreviewInput
 
 	genFile.Content = FormatVue(genFile.Content)
 
-	in.setGeneratedFilePath(genFile, file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].WebViewsPath, gstr.LcFirst(in.In.VarName), "view.vue"))
+	in.setGeneratedFilePath(genFile, file.MergeAbs(in.template.WebViewsPath, gstr.LcFirst(in.In.VarName), "view.vue"))
 
 	if !in.options.Step.HasView {
 		genFile.Meth = consts.GenCodesBuildIgnore
@@ -936,7 +917,7 @@ func (l *gCurd) generateSqlContent(ctx context.Context, in *CurdPreviewInput) (e
 	pageRedirect += "/" + gstr.LcFirst(in.In.VarName) + "/index"
 	tplData["pageRedirect"] = pageRedirect
 
-	genFile.Path = file.MergeAbs(in.Config.Application.Crud.Templates[in.In.GenTemplate].SqlPath, convert.CamelCaseToUnderline(in.In.VarName)+"_menu.sql")
+	genFile.Path = file.MergeAbs(in.template.SqlPath, convert.CamelCaseToUnderline(in.In.VarName)+"_menu.sql")
 	genFile.Meth = consts.GenCodesBuildMethCreate
 	if gfile.Exists(genFile.Path) {
 		genFile.Meth = consts.GenCodesBuildMethSkip

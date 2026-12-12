@@ -89,6 +89,13 @@ func TestCurdTemplateRenderPrefixesAndPermissions(t *testing.T) {
 		},
 	}
 
+	for _, addon := range []string{"im", "openai", "forum"} {
+		tt := tests[3]
+		tt.name, tt.addonName = addon, addon
+		tt.wantPrefix = addon + "/warehouseNode"
+		tt.wantWebAPI = "@/api/addons/" + tt.wantPrefix
+		tests = append(tests, tt)
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -183,6 +190,26 @@ func TestCurdTemplateRenderPrefixesAndPermissions(t *testing.T) {
 				t.Fatalf("render Go API: %v", err)
 			}
 			api := in.content.Views["api.go"].Content
+			if tt.isAddon {
+				name := tt.addonName
+				pkg, input := name, name
+				if name == "inventoryPlus" {
+					pkg, input = "sys", "sys"
+				}
+				if name == "forum" {
+					pkg = "sys"
+				}
+				assertContains(t, api, "hotgo/addons/"+name+"/model/input/"+input+"in")
+				for _, render := range []func(context.Context, *CurdPreviewInput) error{Curd.generateControllerContent, Curd.generateLogicContent, Curd.generateRouterContent} {
+					if err := render(ctx, in); err != nil {
+						t.Fatal(err)
+					}
+				}
+				assertContains(t, in.content.Views["controller.go"].Content, "package "+pkg+"\n")
+				assertContains(t, in.content.Views["logic.go"].Content, "package "+pkg+"\n")
+				assertContains(t, in.content.Views["logic.go"].Content, "service.Register"+Curd.parseServFunName(input, tt.varName))
+				assertContains(t, in.content.Views["router.go"].Content, pkg+"."+tt.varName)
+			}
 			for _, suffix := range []string{"list", "export", "view", "edit", "delete", "maxSort", "status", "switch"} {
 				assertContains(t, api, `path:"/`+tt.wantRoute+`/`+suffix+`"`)
 			}

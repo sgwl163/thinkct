@@ -92,16 +92,21 @@ type GenCodesViewInp struct {
 }
 
 type GenCodesBuildInfo struct {
-	CanConfirmCleanBuild bool                   `json:"canConfirmCleanBuild" dc:"是否可确认修改文件后清理"`
-	ModifiedFiles        []GenCodesModifiedFile `json:"modifiedFiles" dc:"生成后修改的归属文件"`
-	CanDeleteConfig      bool                   `json:"canDeleteConfig" dc:"是否允许仅删除配置"`
-	CanCleanBuild        bool                   `json:"canCleanBuild" dc:"是否允许清理已核实归属的产物"`
-	CleanupMessage       string                 `json:"cleanupMessage" dc:"清理范围或操作受限原因"`
-	BuildStatusLabel     string                 `json:"buildStatusLabel" dc:"结合文件情况的生成状态说明"`
-	BuildFiles           int                    `json:"buildFiles" dc:"已存在的生成文件数"`
-	BuildMessage         string                 `json:"buildMessage" dc:"生成结果说明"`
-	Building             bool                   `json:"building" dc:"是否正在生成"`
-	BuildSucceeded       bool                   `json:"buildSucceeded" dc:"生成流程是否成功完成"`
+	SuggestedAddonName       string                 `json:"suggestedAddonName,omitempty" dc:"由产物摘要确认的待回填插件名"`
+	TemplateKey              string                 `json:"templateKey,omitempty" dc:"解析后的稳定模板键"`
+	LayoutVersion            int                    `json:"layoutVersion,omitempty" dc:"布局版本"`
+	TemplateMigrationPending bool                   `json:"templateMigrationPending,omitempty" dc:"下次保存时回填模板标识"`
+	TemplateFingerprint      string                 `json:"templateFingerprint,omitempty" dc:"迁移核对用产物清单摘要"`
+	CanConfirmCleanBuild     bool                   `json:"canConfirmCleanBuild" dc:"是否可确认修改文件后清理"`
+	ModifiedFiles            []GenCodesModifiedFile `json:"modifiedFiles" dc:"生成后修改的归属文件"`
+	CanDeleteConfig          bool                   `json:"canDeleteConfig" dc:"是否允许仅删除配置"`
+	CanCleanBuild            bool                   `json:"canCleanBuild" dc:"是否允许清理已核实归属的产物"`
+	CleanupMessage           string                 `json:"cleanupMessage" dc:"清理范围或操作受限原因"`
+	BuildStatusLabel         string                 `json:"buildStatusLabel" dc:"结合文件情况的生成状态说明"`
+	BuildFiles               int                    `json:"buildFiles" dc:"已存在的生成文件数"`
+	BuildMessage             string                 `json:"buildMessage" dc:"生成结果说明"`
+	Building                 bool                   `json:"building" dc:"是否正在生成"`
+	BuildSucceeded           bool                   `json:"buildSucceeded" dc:"生成流程是否成功完成"`
 }
 
 type GenCodesViewModel struct {

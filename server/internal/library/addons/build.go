@@ -7,10 +7,12 @@ package addons
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/text/gstr"
+	"go/token"
 	"hotgo/internal/consts"
 	"hotgo/internal/model"
 	"hotgo/utility/validate"
@@ -53,6 +55,19 @@ func Build(ctx context.Context, option *BuildOption) (err error) {
 		return
 	}
 
+	sk := option.Skeleton
+	sk.RootPath = ""
+	meta := Manifest{Skeleton: sk, Format: 1, Namespace: "hg_addon_" + strings.ToLower(sk.Name) + "_", Tables: []string{}, Shared: []string{}}
+	if err = meta.Validate(sk.Name); err != nil {
+		return err
+	}
+	if token.Lookup(sk.Name).IsKeyword() || strings.EqualFold(sk.Name, "modules") {
+		return gerror.New("插件包名是保留字")
+	}
+	data, err := json.MarshalIndent(meta, "", "  ")
+	if err != nil {
+		return err
+	}
 	// scans directory recursively
 	list, err := gfile.ScanDirFunc(option.Config.SrcPath, "*", true, func(path string) string {
 		return path
@@ -85,6 +100,9 @@ func Build(ctx context.Context, option *BuildOption) (err error) {
 		}
 	}
 
+	if err = gfile.PutContents(buildPath+"/addon.json", string(data)); err != nil {
+		return err
+	}
 	// 隐式注入插件
 	if err = gfile.PutContents(modulesPath, gstr.ReplaceByMap(importModules, replaces)); err != nil {
 		return

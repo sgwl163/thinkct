@@ -2,7 +2,10 @@
   <div>
     <div class="n-layout-page-header">
       <n-card :bordered="false" title="插件管理">
-        在这里可以管理和创建插件模板，开发独立、临时性、工具类型的功能时推荐使用插件化开发。
+        可在浏览器中提交维护任务、核对预览、导入和下载私有插件 ZIP。维护期间服务可能暂时不可用。
+        <n-text v-if="maintenanceEnabled === false" type="warning"
+          >插件维护未启用，请联系系统管理员。</n-text
+        >
       </n-card>
     </div>
 
@@ -21,23 +24,39 @@
       <BasicTable
         :columns="columns"
         :request="loadDataTable"
-        :row-key="(row) => row.id"
+        :row-key="(row) => row.name"
         ref="actionRef"
         :actionColumn="actionColumn"
         @update:checked-row-keys="onCheckedRow"
         :scroll-x="1090"
       >
         <template #tableTitle>
-          <n-button type="primary" @click="addTable">
-            <template #icon>
-              <n-icon>
-                <PlusOutlined />
-              </n-icon>
-            </template>
-            创建新插件
-          </n-button>
+          <n-space>
+            <n-button v-if="permissions.includes('/addons/build')" type="primary" @click="addTable">
+              <template #icon>
+                <n-icon>
+                  <PlusOutlined />
+                </n-icon>
+              </template>
+              创建新插件
+            </n-button>
+            <n-button v-if="canTrackMaintenance" @click="maintenanceRef?.openStatus()"
+              >维护任务</n-button
+            >
+            <n-button
+              v-if="canTrackMaintenance && permissions.includes(maintenancePaths.upload)"
+              @click="maintenanceRef?.openUpload()"
+              >导入插件 ZIP</n-button
+            >
+          </n-space>
         </template>
       </BasicTable>
+      <Maintenance
+        :enabled="maintenanceEnabled === true"
+        :permissions="permissions"
+        ref="maintenanceRef"
+        @done="reloadTable"
+      />
 
       <n-modal
         v-model:show="showModal"
@@ -132,12 +151,20 @@
   import { NIcon, useMessage, useDialog, useNotification } from 'naive-ui';
   import { BasicTable, TableAction } from '@/components/Table';
   import { BasicForm, useForm } from '@/components/Form/index';
-  import { List, Build, UnInstall, Install, Upgrade } from '@/api/develop/addons';
+  import { List, Build, UnInstall, Install, Upgrade, maintenancePaths } from '@/api/develop/addons';
   import { PlusOutlined } from '@vicons/antd';
   import { newState, schemas, columns, loadOptions } from './model';
   import { adaModalWidth } from '@/utils/hotgo';
   import { useDictStore } from '@/store/modules/dict';
 
+  import Maintenance from './maintenance.vue';
+
+  const permissions = ref<string[]>([]);
+  const maintenanceRef = ref<InstanceType<typeof Maintenance>>();
+  const maintenanceEnabled = ref<boolean>();
+  const canTrackMaintenance = computed(
+    () => maintenanceEnabled.value && permissions.value.includes(maintenancePaths.status)
+  );
   const dict = useDictStore();
   const dialog = useDialog();
   const message = useMessage();
@@ -154,7 +181,7 @@
   });
 
   const actionColumn = reactive({
-    width: 220,
+    width: 365,
     title: '操作',
     key: 'action',
     fixed: 'right',
@@ -166,7 +193,7 @@
             label: '安装模块',
             onClick: handleInstall.bind(null, record),
             ifShow: () => {
-              return record.installStatus !== 1;
+              return record.installStatus !== 1 && permissions.value.includes('/addons/install');
             },
           },
           {
@@ -174,16 +201,22 @@
             label: '更新配置',
             onClick: handleUpgrade.bind(null, record),
             ifShow: () => {
-              return record.installStatus === 1;
+              return record.installStatus === 1 && permissions.value.includes('/addons/upgrade');
             },
           },
           {
             type: 'error',
-            label: '卸载模块',
+            label: '仅停用（保留数据）',
             onClick: handleUnInstall.bind(null, record),
             ifShow: () => {
-              return record.installStatus === 1;
+              return record.installStatus === 1 && permissions.value.includes('/addons/uninstall');
             },
+          },
+          {
+            label: '维护',
+            ifShow: () =>
+              maintenanceEnabled.value && permissions.value.includes(maintenancePaths.inventory),
+            onClick: () => maintenanceRef.value?.open(record.name),
           },
         ],
       });
@@ -201,7 +234,10 @@
   }
 
   const loadDataTable = async (res) => {
-    return await List({ ...res, ...searchFormRef.value?.formModel });
+    const data = await List({ ...res, ...searchFormRef.value?.formModel });
+    permissions.value = data.permissions ?? [];
+    maintenanceEnabled.value = data.maintenanceEnabled;
+    return data;
   };
 
   function reloadTable() {
@@ -240,9 +276,9 @@
 
   function handleUnInstall(record: Recordable) {
     dialog.error({
-      title: '提示',
-      content: '你确定要卸载 【' + record.label + '】 模块？卸载成功后需要重启服务才能生效！',
-      positiveText: '确定',
+      title: '仅停用，保留数据',
+      content: '停用【' + record.label + '】会保留插件数据，不会创建离线卸载任务。重启服务后生效。',
+      positiveText: '确认停用',
       negativeText: '取消',
       onPositiveClick: () => {
         UnInstall(record).then((_res) => {
