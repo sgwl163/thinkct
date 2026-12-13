@@ -1,0 +1,19 @@
+{
+  "label": "即时通讯",
+  "name": "im",
+  "brief": "即时通讯",
+  "description": "即时通讯模块",
+  "author": "HotGo",
+  "version": "v1.0.0",
+  "group": 1,
+  "format": 1,
+  "namespace": "hg_im_",
+  "tables": [
+    "hg_im_contact",
+    "hg_im_conversation",
+    "hg_im_group",
+    "hg_im_group_member",
+    "hg_im_message"
+  ],
+  "shared": []
+}

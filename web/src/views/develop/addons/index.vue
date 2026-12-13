@@ -1,25 +1,12 @@
 <template>
   <div>
-    <div class="n-layout-page-header">
-      <n-card :bordered="false" title="插件管理">
-        可在浏览器中提交维护任务、核对预览、导入和下载私有插件 ZIP。维护期间服务可能暂时不可用。
-        <n-text v-if="maintenanceEnabled === false" type="warning"
-          >插件维护未启用，请联系系统管理员。</n-text
-        >
-      </n-card>
-    </div>
-
-    <n-card :bordered="false" class="proCard">
+    <n-card :bordered="false" class="proCard" title="插件管理">
       <BasicForm
         @register="register"
-        @submit="handleSubmit"
-        @reset="handleReset"
+        @submit="reloadTable"
+        @reset="reloadTable"
         ref="searchFormRef"
-      >
-        <template #statusSlot="{ model, field }">
-          <n-input v-model:value="model[field]" />
-        </template>
-      </BasicForm>
+      />
 
       <BasicTable
         :columns="columns"
@@ -27,8 +14,7 @@
         :row-key="(row) => row.name"
         ref="actionRef"
         :actionColumn="actionColumn"
-        @update:checked-row-keys="onCheckedRow"
-        :scroll-x="1090"
+        :scroll-x="800"
       >
         <template #tableTitle>
           <n-space>
@@ -40,26 +26,59 @@
               </template>
               创建新插件
             </n-button>
-            <n-button v-if="canTrackMaintenance" @click="maintenanceRef?.openStatus()"
-              >维护任务</n-button
-            >
             <n-button
-              v-if="canTrackMaintenance && permissions.includes(maintenancePaths.upload)"
-              @click="maintenanceRef?.openUpload()"
-              >导入插件 ZIP</n-button
+              v-if="permissions.includes('/addons/uploadZip')"
+              :loading="uploading"
+              @click="zipInput?.click()"
+              >上传源码 ZIP</n-button
             >
+            <input ref="zipInput" type="file" accept=".zip" hidden @change="uploadZip" />
           </n-space>
         </template>
       </BasicTable>
-      <Maintenance
-        :enabled="maintenanceEnabled === true"
-        :permissions="permissions"
-        ref="maintenanceRef"
-        @done="reloadTable"
+      <SettingsModal
+        v-if="settingsName && permissions.includes('/addons/settings')"
+        :key="settingsName"
+        :name="settingsName"
+        :can-save="permissions.includes('/addons/saveSettings')"
+        @close="settingsName = ''"
+        @refresh="reloadTable"
       />
-
+      <n-modal
+        :show="!!removal"
+        preset="dialog"
+        type="error"
+        :title="`${removal?.action === 'purge' ? '卸载插件' : '删除插件源码'} · ${removal?.name}`"
+        :mask-closable="false"
+        :closable="false"
+        :close-on-esc="false"
+      >
+        <n-space vertical v-if="removal">
+          <n-alert type="error" :show-icon="false">
+            请核对以下清单。{{
+              removal.action === 'delete'
+                ? '删除源码后需重新构建并部署，插件表和数据会保留。'
+                : '卸载仅清理插件菜单及相关授权，保留源码、插件表和数据。'
+            }}
+          </n-alert>
+          <n-scrollbar class="removal-items">
+            <div v-for="(item, index) in removal.items" :key="index">{{ item }}</div>
+          </n-scrollbar>
+          <n-checkbox v-model:checked="stopped" :disabled="removing">
+            我确认所有实例和后台工作进程（workers）均已停止
+          </n-checkbox>
+        </n-space>
+        <template #action>
+          <n-button :disabled="removing" @click="removal = null">取消</n-button>
+          <n-button type="error" :disabled="!stopped" :loading="removing" @click="executeRemoval">
+            {{ removal?.action === 'purge' ? '确认卸载插件' : '确认删除源码' }}
+          </n-button>
+        </template>
+      </n-modal>
       <n-modal
         v-model:show="showModal"
+        :closable="!formBtnLoading"
+        :close-on-esc="!formBtnLoading"
         :mask-closable="false"
         :show-icon="false"
         preset="dialog"
@@ -68,9 +87,7 @@
           width: dialogWidth,
         }"
       >
-        <n-alert :show-icon="false" type="info">
-          注意：插件创建成功后会在服务端对应的项目目录中生成插件模块文件，并自动注册到当前项目中。
-        </n-alert>
+        <n-alert :show-icon="false" type="info"> 创建后将在服务端生成插件源码并自动注册。 </n-alert>
         <n-form
           :model="formParams"
           ref="formRef"
@@ -80,14 +97,12 @@
         >
           <n-form-item label="插件标签" path="label">
             <n-input placeholder="请输入" v-model:value="formParams.label" />
-            <template #feedback>显示在插件列表中的模块名称. 不要超过20个字符</template>
+            <template #feedback>列表显示名称，最多 20 个字符</template>
           </n-form-item>
 
           <n-form-item label="插件包名" path="name">
             <n-input placeholder="请输入" v-model:value="formParams.name" />
-            <template #feedback>
-              系统按照此名称创建和查找插件定义， 只能英文和下划线组成，建议全部小写，例如：hgexample
-            </template>
+            <template #feedback> 仅限英文字母和下划线，建议小写，如 hgexample </template>
           </n-form-item>
 
           <n-form-item label="功能分组" path="group">
@@ -95,7 +110,6 @@
               placeholder="请选择"
               :options="dict.getOptionUnRef('addonsGroupOptions')"
               v-model:value="formParams.group"
-              :on-update:value="onUpdateValueGroup"
             />
           </n-form-item>
 
@@ -114,7 +128,6 @@
 
           <n-form-item label="版本" path="version">
             <n-input placeholder="请输入" v-model:value="formParams.version" />
-            <template #feedback>此版本号用于插件的版本更新</template>
           </n-form-item>
 
           <n-form-item label="简介" path="brief">
@@ -127,7 +140,6 @@
               placeholder="使用说明"
               v-model:value="formParams.description"
             />
-            <template #feedback>详细介绍插件的功能和使用方法</template>
           </n-form-item>
 
           <n-form-item label="作者" path="author">
@@ -137,7 +149,7 @@
 
         <template #action>
           <n-space>
-            <n-button @click="() => (showModal = false)">取消</n-button>
+            <n-button :disabled="formBtnLoading" @click="showModal = false">取消</n-button>
             <n-button type="info" :loading="formBtnLoading" @click="confirmForm">确认创建</n-button>
           </n-space>
         </template>
@@ -148,95 +160,161 @@
 
 <script lang="ts" setup>
   import { computed, h, onMounted, reactive, ref } from 'vue';
-  import { NIcon, useMessage, useDialog, useNotification } from 'naive-ui';
+  import { NIcon, useMessage, useDialog } from 'naive-ui';
   import { BasicTable, TableAction } from '@/components/Table';
   import { BasicForm, useForm } from '@/components/Form/index';
-  import { List, Build, UnInstall, Install, Upgrade, maintenancePaths } from '@/api/develop/addons';
+  import {
+    List,
+    Build,
+    UnInstall,
+    Purge,
+    Delete,
+    Install,
+    Upgrade,
+    UploadZip,
+    PackSource,
+  } from '@/api/develop/addons';
   import { PlusOutlined } from '@vicons/antd';
   import { newState, schemas, columns, loadOptions } from './model';
   import { adaModalWidth } from '@/utils/hotgo';
   import { useDictStore } from '@/store/modules/dict';
 
-  import Maintenance from './maintenance.vue';
+  import SettingsModal from './SettingsModal.vue';
 
+  const settingsName = ref('');
   const permissions = ref<string[]>([]);
-  const maintenanceRef = ref<InstanceType<typeof Maintenance>>();
-  const maintenanceEnabled = ref<boolean>();
-  const canTrackMaintenance = computed(
-    () => maintenanceEnabled.value && permissions.value.includes(maintenancePaths.status)
-  );
+  const zipInput = ref<HTMLInputElement>();
+  const uploading = ref(false);
   const dict = useDictStore();
   const dialog = useDialog();
   const message = useMessage();
-  const notification = useNotification();
   const showModal = ref(false);
   const formBtnLoading = ref(false);
   const formRef: any = ref(null);
   const actionRef = ref();
   const formParams = ref<any>();
-  const checkedIds = ref([]);
   const searchFormRef = ref<any>();
   const dialogWidth = computed(() => {
     return adaModalWidth();
   });
 
   const actionColumn = reactive({
-    width: 365,
+    width: 300,
     title: '操作',
     key: 'action',
     fixed: 'right',
     render(record) {
+      if (record.pendingBuild) return '请手动构建发布后刷新';
+      const {
+        name,
+        installStatus: status,
+        version,
+        installVersion,
+        canUpgrade,
+        sourceScope,
+      } = record;
+      const can = (action: string) => permissions.value.includes(`/addons/${action}`);
+      const sameVersion = !!version && installVersion === version;
+      const installed = status === 1 || status === 3;
+      const installLabel = status === 3 ? '启用' : '安装';
+      const upgradeLabel = status === 9 ? '重试升级' : '升级';
+      const actions = [
+        {
+          label: '配置',
+          type: 'primary',
+          ifShow: !!record.hasSettings && can('settings'),
+          onClick: () => (settingsName.value = name),
+        },
+        {
+          label: installLabel,
+          type: 'success',
+          ifShow: can('install') && ([2, 4].includes(status) || (status === 3 && sameVersion)),
+          onClick: () => confirmAction(record, installLabel, Install),
+        },
+        {
+          label: '停用',
+          type: 'warning',
+          ifShow: status === 1 && can('uninstall'),
+          onClick: () => confirmAction(record, '停用', UnInstall, '停用会保留插件数据。'),
+        },
+        {
+          label: upgradeLabel,
+          type: 'primary',
+          ifShow:
+            can('upgrade') &&
+            (status === 9 || (installed && installVersion !== version && canUpgrade === true)),
+          onClick: () =>
+            confirmAction(
+              record,
+              upgradeLabel,
+              Upgrade,
+              `${installVersion} → ${version}。请先停止旧实例并备份数据，升级后保留启停状态。`
+            ),
+        },
+        {
+          label: '重试卸载',
+          type: 'error',
+          ifShow: status === 6 && can('purge'),
+          onClick: () => previewRemoval(name, 'purge'),
+        },
+        {
+          label: '重试删除',
+          type: 'error',
+          ifShow: status === 7 && can('delete'),
+          onClick: () => previewRemoval(name, 'delete'),
+        },
+      ];
+      const more = [
+        {
+          key: 'sync',
+          label: '同步菜单',
+          ifShow: status === 1 && sameVersion && can('upgrade'),
+          run: () => confirmAction(record, '同步菜单', Upgrade),
+        },
+        {
+          key: 'packSource',
+          label: '打包源码',
+          ifShow: !!sourceScope?.trim() && can('packSource'),
+          run: () => handlePack(name),
+        },
+        {
+          key: 'purge',
+          label: '卸载插件',
+          ifShow: status === 3 && can('purge'),
+          run: () => previewRemoval(name, 'purge'),
+        },
+        {
+          key: 'delete',
+          label: '删除源码',
+          ifShow: status === 4 && can('delete'),
+          run: () => previewRemoval(name, 'delete'),
+        },
+      ].filter((item) => item.ifShow);
       return h(TableAction as any, {
-        style: 'button',
-        actions: [
-          {
-            label: '安装模块',
-            onClick: handleInstall.bind(null, record),
-            ifShow: () => {
-              return record.installStatus !== 1 && permissions.value.includes('/addons/install');
-            },
-          },
-          {
-            type: 'warning',
-            label: '更新配置',
-            onClick: handleUpgrade.bind(null, record),
-            ifShow: () => {
-              return record.installStatus === 1 && permissions.value.includes('/addons/upgrade');
-            },
-          },
-          {
-            type: 'error',
-            label: '仅停用（保留数据）',
-            onClick: handleUnInstall.bind(null, record),
-            ifShow: () => {
-              return record.installStatus === 1 && permissions.value.includes('/addons/uninstall');
-            },
-          },
-          {
-            label: '维护',
-            ifShow: () =>
-              maintenanceEnabled.value && permissions.value.includes(maintenancePaths.inventory),
-            onClick: () => maintenanceRef.value?.open(record.name),
-          },
-        ],
+        actions,
+        dropDownActions: more,
+        select: (key: string) => more.find((item) => item.key === key)?.run(),
       });
     },
   });
 
-  const [register, {}] = useForm({
+  async function handlePack(name: string) {
+    try {
+      await PackSource({ name });
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '插件源码打包失败');
+    }
+  }
+
+  const [register] = useForm({
     gridProps: { cols: '1 s:1 m:2 l:3 xl:4 2xl:4' },
     labelWidth: 80,
     schemas,
   });
 
-  function onCheckedRow(rowKeys) {
-    checkedIds.value = rowKeys;
-  }
-
   const loadDataTable = async (res) => {
     const data = await List({ ...res, ...searchFormRef.value?.formModel });
     permissions.value = data.permissions ?? [];
-    maintenanceEnabled.value = data.maintenanceEnabled;
     return data;
   };
 
@@ -244,57 +322,120 @@
     actionRef.value.reload();
   }
 
-  function handleInstall(record: Recordable) {
-    dialog.info({
-      title: '提示',
-      content: '你确定要安装 【' + record.label + '】 模块？安装成功后需要重启服务才能生效！',
-      positiveText: '确定',
-      negativeText: '取消',
-      onPositiveClick: () => {
-        Install(record).then((_res) => {
-          message.success('操作成功');
-          reloadTable();
+  async function uploadZip(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || uploading.value) return;
+    if (!file.name.toLowerCase().endsWith('.zip') || !file.size || file.size > 160 * 1024 * 1024) {
+      message.warning('请选择非空且不超过 160 MiB 的源码 ZIP 文件');
+      return;
+    }
+    uploading.value = true;
+    try {
+      const { name, version, scope, pendingBuild } = await UploadZip(file);
+      if (pendingBuild) {
+        reloadTable();
+        dialog.info({
+          title: `${name} ${version} · 待编译`,
+          content: '源码已导入并注册。请手动构建发布后端和管理端，再刷新列表安装。',
         });
+        return;
+      }
+      const label = `${name} ${version}`;
+      const preview = scope ? `源码范围：${scope}。` : '';
+      if (!permissions.value.includes('/addons/install')) {
+        dialog.info({
+          title: `源码 ZIP 校验结果（${label}）`,
+          content: preview + '当前账号没有安装权限。',
+        });
+        return;
+      }
+      confirmAction(
+        { name, label },
+        '安装',
+        Install,
+        preview + '将使用当前服务已编译的同版本插件。'
+      );
+    } catch {
+      reloadTable();
+    } finally {
+      uploading.value = false;
+    }
+  }
+
+  function confirmAction(record: Recordable, action: string, request: typeof Install, note = '') {
+    const prompt = dialog.warning({
+      title: `${action} · ${record.label || record.name}`,
+      content: `${note}完成后请重启服务。`,
+      positiveText: `确认${action}`,
+      negativeText: '取消',
+      onPositiveClick: async () => {
+        prompt.loading = true;
+        try {
+          await request({ name: record.name });
+          message.success(`${action}成功，请重启服务`);
+        } catch {
+          // 由 HTTP 客户端提示错误，刷新后按最新状态重试。
+        } finally {
+          prompt.loading = false;
+          reloadTable();
+        }
       },
     });
   }
 
-  function handleUpgrade(record: Recordable) {
-    dialog.warning({
-      title: '提示',
-      content: '你确定要更新 【' + record.label + '】 模块？更新成功后需要重启服务才能生效！',
-      positiveText: '确定',
-      negativeText: '取消',
-      onPositiveClick: () => {
-        Upgrade(record).then((_res) => {
-          message.success('操作成功');
-          reloadTable();
-        });
-      },
-    });
+  const removalActions = { purge: Purge, delete: Delete };
+  type RemovalAction = keyof typeof removalActions;
+  const removal = ref<{
+    action: RemovalAction;
+    name: string;
+    digest: string;
+    items: string[];
+  } | null>(null);
+  const removing = ref(false);
+  const stopped = ref(false);
+
+  async function previewRemoval(name: string, action: RemovalAction) {
+    if (removing.value || removal.value) return;
+    removing.value = true;
+    try {
+      const { digest, items } = await removalActions[action]({
+        name,
+        digest: '',
+        confirmed: false,
+      });
+      if (!digest?.trim() || !Array.isArray(items) || !items.length) {
+        message.error('未获取到有效的操作清单，请重新预览');
+        return;
+      }
+      stopped.value = false;
+      removal.value = { action, name, digest, items };
+    } catch {
+      reloadTable();
+    } finally {
+      removing.value = false;
+    }
   }
 
-  function handleUnInstall(record: Recordable) {
-    dialog.error({
-      title: '仅停用，保留数据',
-      content: '停用【' + record.label + '】会保留插件数据，不会创建离线卸载任务。重启服务后生效。',
-      positiveText: '确认停用',
-      negativeText: '取消',
-      onPositiveClick: () => {
-        UnInstall(record).then((_res) => {
-          message.success('操作成功');
-          reloadTable();
-        });
-      },
-    });
-  }
-
-  function handleSubmit(_values: Recordable) {
-    reloadTable();
-  }
-
-  function handleReset(_values: Recordable) {
-    reloadTable();
+  async function executeRemoval() {
+    if (!removal.value || !stopped.value || removing.value) return;
+    const { action, name, digest } = removal.value;
+    removing.value = true;
+    try {
+      await removalActions[action]({ name, digest, confirmed: true });
+      message.success(
+        action === 'purge'
+          ? '插件已卸载，插件表和数据已保留'
+          : '源码已删除，插件表和数据已保留，请重新构建并部署'
+      );
+    } catch {
+      // HTTP 客户端显示错误，重试时必须重新预览。
+    } finally {
+      removal.value = null;
+      removing.value = false;
+      reloadTable();
+    }
   }
 
   function addTable() {
@@ -302,61 +443,28 @@
     formParams.value = newState(null);
   }
 
-  function confirmForm(e) {
-    e.preventDefault();
+  async function confirmForm() {
+    if (formBtnLoading.value) return;
     formBtnLoading.value = true;
-    formRef.value.validate((errors) => {
-      if (!errors) {
-        dialog.info({
-          title: '提示',
-          content:
-            '你确定要提交生成吗？热编译生成后如果列表自动刷新没有出现新插件请等几秒刷新即可。否则请手动重启服务后刷新页面！',
-          positiveText: '确定',
-          negativeText: '取消',
-          onPositiveClick: () => {
-            Build(formParams.value).then((_res) => {
-              showModal.value = false;
-              buildSuccessNotify();
-            });
-          },
-        });
-      } else {
-        message.error('请填写完整信息');
-      }
+    try {
+      await formRef.value.validate();
+      await Build(formParams.value);
+      showModal.value = false;
+      message.success('插件已创建。如未显示，请在服务重启后刷新列表。');
+      reloadTable();
+    } catch {
+      // 表单和 HTTP 客户端分别提示校验及请求错误。
+    } finally {
       formBtnLoading.value = false;
-    });
+    }
   }
 
-  function onUpdateValueGroup(value) {
-    formParams.value.group = value;
-  }
-
-  function buildSuccessNotify() {
-    let count = 10;
-    const n = notification.success({
-      title: '插件构建成功',
-      content: `如果你使用的热编译，页面将在 ${count} 秒后自动刷新插件列表即可生效。否则请手动重启服务后刷新页面！`,
-      duration: 10000,
-      closable: false,
-      onAfterEnter: () => {
-        const minusCount = () => {
-          count--;
-          n.content = `如果你使用的热编译，页面将在 ${count} 秒后自动刷新插件列表即可生效。否则请手动重启服务后刷新页面！`;
-          if (count > 0) {
-            window.setTimeout(minusCount, 1000);
-          }
-        };
-        window.setTimeout(minusCount, 1000);
-      },
-      onAfterLeave: () => {
-        location.reload();
-      },
-    });
-  }
-
-  onMounted(async () => {
-    loadOptions();
-  });
+  onMounted(loadOptions);
 </script>
 
-<style lang="less" scoped></style>
+<style lang="less" scoped>
+  .removal-items {
+    max-height: 40vh;
+    overflow-wrap: anywhere;
+  }
+</style>

@@ -295,6 +295,7 @@ func Build(ctx context.Context, in *sysin.GenCodesBuildInp) (err error) {
 
 				// 插件模块，切换到插件下运行gen service
 				if template.IsAddon {
+					cfg.ImportPrefix = ""
 					// 依然使用配置中的参数，只是将生成路径指向插件模块路径
 					cfg.SrcFolder = "addons/" + pin.AddonName + "/logic"
 					cfg.DstFolder = "addons/" + pin.AddonName + "/service"

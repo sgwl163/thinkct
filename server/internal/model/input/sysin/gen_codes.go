@@ -267,7 +267,10 @@ func (in *GenCodesBuildInp) Filter(ctx context.Context) (err error) {
 	return genFilter(ctx, in.SysGenCodes)
 }
 
-func genFilter(ctx context.Context, in entity.SysGenCodes) (err error) {
+func genFilter(_ context.Context, in entity.SysGenCodes) (err error) {
+	if in.GenType != consts.GenCodesTypeCurd && in.GenType != consts.GenCodesTypeTree {
+		return gerror.New("当前生成类型暂不支持")
+	}
 	if in.VarName == "" {
 		err = gerror.New("实体命名不能为空")
 		return

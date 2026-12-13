@@ -1,0 +1,16 @@
+{
+  "label": "功能案例",
+  "name": "hgexample",
+  "brief": "系统的一些功能案例",
+  "description": "系统自带的功能使用示例及其说明，包含一些简单的交互",
+  "author": "孟帅",
+  "version": "v1.0.0",
+  "group": 1,
+  "format": 1,
+  "namespace": "hg_addon_hgexample_",
+  "tables": [
+    "hg_addon_hgexample_table",
+    "hg_addon_hgexample_tenant_order"
+  ],
+  "shared": []
+}

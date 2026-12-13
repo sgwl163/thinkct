@@ -12,6 +12,22 @@ import (
 	"hotgo/internal/model/input/sysin"
 )
 
+type SettingsReq struct {
+	g.Meta `path:"/addons/settings" method:"get" tags:"插件管理" summary:"查看插件配置"`
+	sysin.AddonsSettingsInp
+}
+
+type SettingsRes struct {
+	*sysin.AddonsSettingsModel
+}
+
+type SaveSettingsReq struct {
+	g.Meta `path:"/addons/saveSettings" method:"post" tags:"插件管理" summary:"保存插件配置"`
+	sysin.AddonsSaveSettingsInp
+}
+
+type SaveSettingsRes struct{}
+
 // ListReq 查询列表
 type ListReq struct {
 	g.Meta `path:"/addons/list" method:"get" tags:"插件管理" summary:"获取插件列表"`
@@ -19,9 +35,8 @@ type ListReq struct {
 }
 
 type ListRes struct {
-	Permissions        []string                 `json:"permissions"`
-	MaintenanceEnabled bool                     `json:"maintenanceEnabled"`
-	List               []*sysin.AddonsListModel `json:"list"   dc:"数据列表"`
+	Permissions []string                 `json:"permissions"`
+	List        []*sysin.AddonsListModel `json:"list"   dc:"数据列表"`
 	form.PageRes
 }
 
@@ -61,50 +76,34 @@ type UnInstallReq struct {
 type UnInstallRes struct {
 }
 
-type InventoryReq struct {
-	g.Meta `path:"/addons/inventory" method:"get" tags:"插件管理" summary:"查看插件维护清单"`
-	sysin.AddonsInventoryInp
-}
-type InventoryRes struct {
-	*sysin.AddonsInventoryModel
+type PurgeReq struct {
+	g.Meta `path:"/addons/purge" method:"post" tags:"插件管理" summary:"预览或卸载插件，清理菜单及角色授权，保留业务表"`
+	sysin.AddonsRemovalInp
 }
 
-type SubmitJobReq struct {
-	g.Meta `path:"/addons/submitJob" method:"post" tags:"插件管理" summary:"提交离线维护任务"`
-	sysin.AddonsSubmitJobInp
-}
-type SubmitJobRes struct {
-	*sysin.AddonsJobModel
+type PurgeRes struct {
+	*sysin.AddonsRemovalModel
 }
 
-type JobStatusReq struct {
-	g.Meta `path:"/addons/jobStatus" method:"get" tags:"插件管理" summary:"查询离线维护任务"`
-	sysin.AddonsJobStatusInp
+type DeleteReq struct {
+	g.Meta `path:"/addons/delete" method:"post" tags:"插件管理" summary:"预览或删除已卸载插件源码，保留业务表"`
+	sysin.AddonsRemovalInp
 }
-type JobStatusRes struct {
-	*sysin.AddonsJobModel
+
+type DeleteRes struct {
+	*sysin.AddonsRemovalModel
 }
 
 type UploadZipReq struct {
-	g.Meta `path:"/addons/uploadZip" method:"post" tags:"插件管理" summary:"上传插件 ZIP" mime:"multipart/form-data"`
-	File   *ghttp.UploadFile `json:"file" type:"file" dc:"插件 ZIP"`
+	g.Meta `path:"/addons/uploadZip" method:"post" tags:"插件管理" summary:"上传源码 ZIP，识别已编译插件或导入新插件" mime:"multipart/form-data"`
+	File   *ghttp.UploadFile `json:"file" type:"file" dc:"插件源码 ZIP"`
 }
 type UploadZipRes struct {
-	*sysin.AddonsJobModel
+	*sysin.AddonsUploadModel
 }
 
-type ConfirmJobReq struct {
-	g.Meta `path:"/addons/confirmJob" method:"post" tags:"插件管理" summary:"确认维护任务预览"`
-	sysin.AddonsJobStatusInp
+type PackSourceReq struct {
+	g.Meta `path:"/addons/packSource" method:"post" tags:"插件管理" summary:"打包插件源码"`
+	Name   string `json:"name" v:"required"`
 }
-type ConfirmJobRes struct {
-	*sysin.AddonsJobModel
-}
-
-type DownloadZipReq struct {
-	g.Meta `path:"/addons/downloadZip" method:"get" tags:"插件管理" summary:"下载维护任务 ZIP"`
-	sysin.AddonsJobStatusInp
-}
-type DownloadZipRes struct {
-	g.Meta `mime:"application/octet-stream"`
-}
+type PackSourceRes struct{}

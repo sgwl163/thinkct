@@ -170,11 +170,10 @@ func (s *sSysConfig) EnsureOpenai(ctx context.Context) (err error) {
 	}
 
 	// 兼容已存在的模型接口组数据，只在系统配置项为空时迁移一次。
-	var legacyGroup *entity.OpenaiApiGroup
-	_ = dao.OpenaiApiGroup.Ctx(ctx).
-		Where(dao.OpenaiApiGroup.Columns().Status, consts.StatusEnabled).
-		Where(dao.OpenaiApiGroup.Columns().DeletedAt, nil).
-		OrderAsc(dao.OpenaiApiGroup.Columns().Sort).
+	// 兼容旧配置，宿主无需导入可选插件的模型包。
+	var legacyGroup *struct{ ApiKey, BaseUrl string }
+	_ = g.Model("hg_openai_api_group").Ctx(ctx).Fields("api_key", "base_url").
+		Where("status", consts.StatusEnabled).WhereNull("deleted_at").OrderAsc("sort").
 		Scan(&legacyGroup)
 	if legacyGroup != nil {
 		defaults[0].value = legacyGroup.ApiKey

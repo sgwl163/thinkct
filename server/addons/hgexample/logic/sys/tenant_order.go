@@ -9,9 +9,9 @@ package sys
 import (
 	"context"
 	"fmt"
+	"hotgo/addons/hgexample/dao"
 	"hotgo/addons/hgexample/model/input/sysin"
 	"hotgo/addons/hgexample/service"
-	"hotgo/internal/dao"
 	"hotgo/internal/library/hgorm/handler"
 	"hotgo/internal/library/hgorm/hook"
 	"hotgo/internal/model/input/form"

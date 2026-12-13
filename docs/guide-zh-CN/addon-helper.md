@@ -37,7 +37,7 @@ type Module interface {
     GetSkeleton() *Skeleton                    // 获取模块
     Install(ctx context.Context) (err error)   // 安装模块
     Upgrade(ctx context.Context) (err error)   // 更新模块
-    UnInstall(ctx context.Context) (err error) // 卸载模块
+    UnInstall(ctx context.Context) (err error) // 停用模块，保留数据
 }
 ```
 

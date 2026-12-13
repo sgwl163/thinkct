@@ -74,7 +74,7 @@ func generateDoContent(
 	if err != nil {
 		return "", err
 	}
-	tplView.ClearAssigns()
+	tplView := gview.New()
 	tplView.Assigns(gview.Params{
 		tplVarTableName:          tableName,
 		tplVarPackageImports:     packageImports,

@@ -9,11 +9,13 @@ import (
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/text/gstr"
 
+	"github.com/gogf/gf/v2/database/gdb"
+	"github.com/gogf/gf/v2/frame/g"
 	"hotgo/internal/consts"
 	"hotgo/internal/dao"
 	"hotgo/internal/library/addons"
+	"hotgo/internal/library/addontransfer"
 	"hotgo/internal/library/hgorm"
-	"hotgo/internal/model"
 	"hotgo/internal/model/entity"
 	"hotgo/internal/model/input/adminin"
 	"hotgo/internal/service"
@@ -22,8 +24,11 @@ import (
 // addonWithMenus 将默认菜单初始化接入原有安装事务，不改变插件接口和开发者钩子。
 type addonWithMenus struct {
 	addons.Module
-	ctx context.Context
+	ctx   context.Context
+	fresh *addons.Manifest
+	run   *addontransfer.UpgradeRun
 }
+type menuIDsKey struct{}
 
 func (m *addonWithMenus) EnsureSchema(ctx context.Context) error {
 	return addons.EnsureSchema(ctx, m.Module)
@@ -35,7 +40,35 @@ func (m *addonWithMenus) Install(ctx context.Context) error {
 	if err := m.Module.Install(ctx); err != nil {
 		return err
 	}
-	return m.syncMenus(ctx)
+	if m.fresh == nil {
+		return m.syncMenus(ctx)
+	}
+	var ids []int64
+	if err := m.syncMenus(context.WithValue(ctx, menuIDsKey{}, &ids)); err != nil {
+		return err
+	}
+	tx := gdb.TXFromCtx(ctx, g.DB().GetGroup())
+	if tx == nil {
+		return gerror.New("缺少插件安装事务")
+	}
+	return addontransfer.Record(ctx, tx.GetSqlTX(), *m.fresh, ids)
+}
+
+func (m *addonWithMenus) completeUpgrade(ctx context.Context) error {
+	change := m.Upgrade
+	if m.run.Status == consts.AddonsInstallStatusPurged {
+		change = m.Install
+	}
+	return g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		if err := m.run.VerifyMenus(ctx, tx.GetSqlTX()); err != nil {
+			return err
+		}
+		var ids []int64
+		if err := change(context.WithValue(ctx, menuIDsKey{}, &ids)); err != nil {
+			return err
+		}
+		return m.run.Finish(ctx, tx.GetSqlTX(), ids)
+	})
 }
 
 func (m *addonWithMenus) Upgrade(ctx context.Context) error {
@@ -55,10 +88,8 @@ func (m *addonWithMenus) syncMenus(ctx context.Context) error {
 
 // registeredAddon 只使用服务端注册信息，避免信任列表请求携带的标签、路径等字段。
 func registeredAddon(name string) (addons.Module, error) {
-	for _, skeleton := range addons.GetSkeletons() {
-		if skeleton.Name == name {
-			return skeleton.GetModule(), nil
-		}
+	if m, ok := addons.LookupModule(name); ok {
+		return m, nil
 	}
 	return nil, gerror.New("插件不存在，请确认插件已注册并重启服务")
 }
@@ -306,29 +337,8 @@ func insertAddonMenu(ctx context.Context, menu *entity.AdminMenu, existing []*en
 	if err != nil {
 		return gerror.Wrap(err, "创建插件菜单失败")
 	}
+	if ids, ok := ctx.Value(menuIDsKey{}).(*[]int64); ok {
+		*ids = append(*ids, menu.Id)
+	}
 	return nil
-}
-
-// bindAddonMenuParent 同时用于保存、预览和构建；保持这三个入口的父菜单一致。
-// 只补全默认根目录，不覆盖已明确选择的上级，也不自动打开被取消的菜单生成选项。
-func bindAddonMenuParent(ctx context.Context, record *entity.SysGenCodes, template *model.GenerateAppCrudTemplate) error {
-	if template == nil || !template.IsAddon || record.Options == nil ||
-		!gstr.InArray(record.Options.Get("autoOps").Strings(), "genMenuPermissions") || record.Options.Get("menu.pid").Int64() > 0 {
-		return nil
-	}
-	if record.AddonName == "" {
-		return gerror.New("插件模板必须选择一个有效的插件")
-	}
-	var menus []*entity.AdminMenu
-	if err := dao.AdminMenu.Ctx(ctx).Scan(&menus); err != nil {
-		return gerror.Wrap(err, "查询插件上级菜单失败")
-	}
-	root, err := findAddonMenuRoot(menus, record.AddonName)
-	if err != nil {
-		return err
-	}
-	if root == nil {
-		return gerror.New("插件一级菜单不存在，请先安装插件；已安装的插件可点击更新配置补齐菜单")
-	}
-	return record.Options.Set("menu.pid", root.Id)
 }

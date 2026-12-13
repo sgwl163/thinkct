@@ -30,6 +30,7 @@ func (s *sSysGenCodes) generateBuildServices(ctx context.Context, record *entity
 
 	cfg := hggen.GetServiceConfig()
 	if template.IsAddon {
+		cfg.ImportPrefix = "" // 从插件源码目录推导，不能沿用主模块的前缀。
 		cfg.SrcFolder = filepath.Join("addons", record.AddonName, "logic")
 		cfg.DstFolder = filepath.Join("addons", record.AddonName, "service")
 	}

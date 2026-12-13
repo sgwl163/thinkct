@@ -6,9 +6,6 @@
 package main
 
 import (
-	"fmt"
-	"os"
-
 	_ "hotgo/internal/packed"
 
 	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
@@ -18,15 +15,10 @@ import (
 	_ "hotgo/addons/modules"
 	"hotgo/internal/cmd"
 	"hotgo/internal/global"
-	"hotgo/internal/library/addons"
 	_ "hotgo/internal/logic"
 )
 
 func main() {
-	if err := addons.CheckMaintenanceStartup(os.Getenv("HOTGO_ADDON_VAULT")); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
 	var ctx = gctx.GetInitCtx()
 	global.Init(ctx)
 	cmd.Main.Run(ctx)

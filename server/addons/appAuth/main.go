@@ -9,10 +9,8 @@ import (
 	_ "embed"
 
 	"github.com/gogf/gf/v2/net/ghttp"
-	_ "hotgo/addons/appAuth/crons"
 	"hotgo/addons/appAuth/global"
 	_ "hotgo/addons/appAuth/logic"
-	_ "hotgo/addons/appAuth/queues"
 	"hotgo/addons/appAuth/router"
 	"hotgo/internal/library/addons"
 	"hotgo/internal/service"

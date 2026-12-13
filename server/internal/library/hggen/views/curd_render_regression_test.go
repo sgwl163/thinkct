@@ -190,6 +190,19 @@ func TestCurdTemplateRenderPrefixesAndPermissions(t *testing.T) {
 				t.Fatalf("render Go API: %v", err)
 			}
 			api := in.content.Views["api.go"].Content
+			if err := Curd.generateInputContent(ctx, in); err != nil {
+				t.Fatal(err)
+			}
+			if err := Curd.generateLogicContent(ctx, in); err != nil {
+				t.Fatal(err)
+			}
+			root := "hotgo/internal"
+			if tt.isAddon {
+				root = "hotgo/addons/" + tt.addonName
+			}
+			assertContains(t, in.content.Views["input.go"].Content, root+"/model/entity")
+			assertContains(t, in.content.Views["logic.go"].Content, root+"/dao")
+			assertContains(t, in.content.Views["logic.go"].Content, root+"/service")
 			if tt.isAddon {
 				name := tt.addonName
 				pkg, input := name, name
@@ -200,7 +213,7 @@ func TestCurdTemplateRenderPrefixesAndPermissions(t *testing.T) {
 					pkg = "sys"
 				}
 				assertContains(t, api, "hotgo/addons/"+name+"/model/input/"+input+"in")
-				for _, render := range []func(context.Context, *CurdPreviewInput) error{Curd.generateControllerContent, Curd.generateLogicContent, Curd.generateRouterContent} {
+				for _, render := range []func(context.Context, *CurdPreviewInput) error{Curd.generateControllerContent, Curd.generateRouterContent} {
 					if err := render(ctx, in); err != nil {
 						t.Fatal(err)
 					}
@@ -208,7 +221,8 @@ func TestCurdTemplateRenderPrefixesAndPermissions(t *testing.T) {
 				assertContains(t, in.content.Views["controller.go"].Content, "package "+pkg+"\n")
 				assertContains(t, in.content.Views["logic.go"].Content, "package "+pkg+"\n")
 				assertContains(t, in.content.Views["logic.go"].Content, "service.Register"+Curd.parseServFunName(input, tt.varName))
-				assertContains(t, in.content.Views["router.go"].Content, pkg+"."+tt.varName)
+				assertContains(t, in.content.Views["router.go"].Content, "LoginRequiredRouter = append(LoginRequiredRouter, "+pkg+"."+tt.varName)
+				assertContains(t, filepath.ToSlash(in.content.Views["router.go"].Path), "/addons/"+name+"/router/genrouter/")
 			}
 			for _, suffix := range []string{"list", "export", "view", "edit", "delete", "maxSort", "status", "switch"} {
 				assertContains(t, api, `path:"/`+tt.wantRoute+`/`+suffix+`"`)

@@ -195,8 +195,11 @@ func (s *sSysGenCodes) DeleteBuild(ctx context.Context, in *sysin.GenCodesDelete
 	if !files.Manifest {
 		return nil, gerror.New("缺少产物归属清单，无法自动清理")
 	}
-	if _, err = dbutil.InspectBuildMenus(ctx, g.DB(), record.Id); err != nil {
-		return nil, gerror.Wrap(err, "菜单归属核对未通过")
+	cleanMenus := record.AddonName == "" || files.HasMenuSQL
+	if cleanMenus {
+		if _, err = dbutil.InspectBuildMenus(ctx, g.DB(), record.Id); err != nil {
+			return nil, gerror.Wrap(err, "菜单归属核对未通过")
+		}
 	}
 	if _, err = files.confirmations(in.ConfirmedModifiedFiles); err != nil {
 		return nil, err
@@ -214,11 +217,13 @@ func (s *sSysGenCodes) DeleteBuild(ctx context.Context, in *sysin.GenCodesDelete
 			return nil, gerror.Wrap(err, "更新业务服务失败，可重试清理")
 		}
 	}
-	if err = dbutil.CleanBuildMenus(ctx, g.DB(), record.Id); err != nil {
-		return nil, err
-	}
-	if err = casbin.Refresh(ctx); err != nil {
-		return nil, err
+	if cleanMenus {
+		if err = dbutil.CleanBuildMenus(ctx, g.DB(), record.Id); err != nil {
+			return nil, err
+		}
+		if err = casbin.Refresh(ctx); err != nil {
+			return nil, err
+		}
 	}
 	if err = finishBuildCleanup(record.Id, func() error {
 		return s.setBuildStatus(ctx, &sysin.GenCodesStatusInp{Id: record.Id, Status: consts.GenCodesStatusWait})
@@ -260,7 +265,11 @@ func generationFiles(record *entity.SysGenCodes, template *model.GenerateAppCrud
 		paths = append(paths, filepath.Join(template.WebViewsPath, gstr.LcFirst(varName), "view.vue"))
 	}
 	if gstr.InArray(autoOps, "genMenuPermissions") {
-		paths = append(paths, filepath.Join(template.SqlPath, convert.CamelCaseToUnderline(varName)+"_menu.sql"))
+		if template.IsAddon {
+			paths = append(paths, views.AddonMenuPath(template.RouterPath, gstr.LcFirst(varName)))
+		} else {
+			paths = append(paths, filepath.Join(template.SqlPath, convert.CamelCaseToUnderline(varName)+"_menu.sql"))
+		}
 	}
 	// filepath.Abs 无需目录已存在，避免 RealPath 空值将文件错误指向工作目录。
 	for index, path := range paths {
@@ -273,6 +282,9 @@ func generationFiles(record *entity.SysGenCodes, template *model.GenerateAppCrud
 
 // Edit 修改/新增
 func (s *sSysGenCodes) Edit(ctx context.Context, in *sysin.GenCodesEditInp) (*sysin.GenCodesEditModel, error) {
+	if err := in.Filter(ctx); err != nil {
+		return nil, err
+	}
 	if in.Id > 0 {
 		lock, err := lockGenerationRecord(in.Id)
 		if err != nil {
@@ -300,9 +312,6 @@ func (s *sSysGenCodes) saveGenConfig(ctx context.Context, in *sysin.GenCodesEdit
 		if err = setGenerationIdentity(&in.SysGenCodes, template); err != nil {
 			return nil, err
 		}
-	}
-	if err = bindAddonMenuParent(ctx, &in.SysGenCodes, template); err != nil {
-		return nil, err
 	}
 	if in.GenType == 0 {
 		err = gerror.New("生成类型不能为空")
@@ -511,7 +520,7 @@ func (s *sSysGenCodes) TableSelect(ctx context.Context, in *sysin.GenCodesTableS
 		return
 	}
 
-	patternStr := `addon_(\w+)_`
+	patternStr := `^addon_[a-zA-Z0-9]+_`
 	repStr := ``
 
 	for _, v := range lists {
@@ -604,9 +613,6 @@ func (s *sSysGenCodes) Preview(ctx context.Context, in *sysin.GenCodesPreviewInp
 	}
 	if template == nil {
 		return hggen.Preview(ctx, in)
-	}
-	if err = bindAddonMenuParent(ctx, &in.SysGenCodes, template); err != nil {
-		return nil, err
 	}
 	var preview *sysin.GenCodesPreviewModel
 	err = runBuildStage(ctx, in.Id, "生成预览", func(ctx context.Context) error {

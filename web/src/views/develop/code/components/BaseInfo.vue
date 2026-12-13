@@ -14,6 +14,16 @@
       >
         <n-form ref="formRef" :model="formValue">
           <n-row :gutter="24">
+            <n-col :span="12">
+              <n-form-item label="常用预设">
+                <n-select
+                  clearable
+                  placeholder="选择后可继续调整各项设置"
+                  :options="generationPresetOptions"
+                  @update:value="applyGenerationPreset"
+                />
+              </n-form-item>
+            </n-col>
             <n-col :span="6" style="min-width: 200px">
               <n-form-item label="生成类型" path="title">
                 <n-select
@@ -217,11 +227,7 @@
               </n-form-item>
             </n-col>
 
-            <n-col
-              :span="6"
-              style="min-width: 200px"
-              v-show="formValue.options?.autoOps?.includes('genMenuPermissions')"
-            >
+            <n-col :span="6" style="min-width: 200px" v-if="showMenuFields">
               <n-form-item path="pid">
                 <template #label>
                   <span>上级菜单</span>
@@ -237,31 +243,19 @@
               </n-form-item>
             </n-col>
 
-            <n-col
-              :span="6"
-              style="min-width: 200px"
-              v-show="formValue.options?.autoOps?.includes('genMenuPermissions')"
-            >
+            <n-col :span="6" style="min-width: 200px" v-if="generateMenu">
               <n-form-item label="菜单名称" path="tableComment">
                 <n-input placeholder="请输入" v-model:value="formValue.tableComment" />
               </n-form-item>
             </n-col>
 
-            <n-col
-              :span="6"
-              style="min-width: 200px"
-              v-show="formValue.options?.autoOps?.includes('genMenuPermissions')"
-            >
+            <n-col :span="6" style="min-width: 200px" v-if="showMenuFields">
               <n-form-item label="菜单图标" path="menuIcon">
                 <IconSelector style="width: 100%" v-model:value="formValue.options.menu.icon" />
               </n-form-item>
             </n-col>
 
-            <n-col
-              :span="6"
-              style="min-width: 200px"
-              v-show="formValue.options?.autoOps?.includes('genMenuPermissions')"
-            >
+            <n-col :span="6" style="min-width: 200px" v-if="showMenuFields">
               <n-form-item label="菜单排序" path="menuIcon">
                 <n-input-number
                   style="width: 100%"
@@ -270,6 +264,9 @@
                   clearable
                 />
               </n-form-item>
+            </n-col>
+            <n-col v-if="generateMenu && formValue.addonName" :span="12">
+              <n-text depth="3">菜单将随插件生成，重新编译后安装或更新插件即可同步。</n-text>
             </n-col>
           </n-row>
         </n-form>
@@ -456,6 +453,44 @@
     },
   });
 
+  const generationPresetOptions = [
+    { label: '基础 CRUD', value: 'basic' },
+    { label: 'CRUD + 菜单权限', value: 'menu' },
+    { label: '树形 CRUD', value: 'tree' },
+  ];
+
+  function applyGenerationPreset(value: string | null) {
+    if (!value) return;
+    const options = formValue.value.options;
+    const presets = {
+      basic: {
+        headOps: ['add', 'batchDel', 'export'],
+        columnOps: ['edit', 'del', 'view', 'status', 'check'],
+        autoOps: ['runDao', 'runService'],
+      },
+      menu: {
+        headOps: ['add', 'batchDel', 'export'],
+        columnOps: ['edit', 'del', 'view', 'status', 'check'],
+        autoOps: ['genMenuPermissions', 'runDao', 'runService'],
+      },
+      tree: {
+        headOps: ['add'],
+        columnOps: ['edit', 'del', 'view'],
+        autoOps: ['genMenuPermissions', 'runDao', 'runService'],
+      },
+    } as const;
+    const preset = presets[value as keyof typeof presets];
+    if (!preset) return;
+    options.headOps = [...preset.headOps];
+    options.columnOps = [...preset.columnOps];
+    options.autoOps = [...preset.autoOps];
+    if (value === 'tree') formValue.value.genType = 11;
+  }
+
+  const generateMenu = computed(() =>
+    formValue.value.options?.autoOps?.includes('genMenuPermissions')
+  );
+  const showMenuFields = computed(() => generateMenu.value && !formValue.value.addonName);
   const dbContext = computed(() => ({
     form: formValue.value,
     id: formValue.value.id,
@@ -545,7 +580,7 @@
     },
     { immediate: true }
   );
-  watch(() => formValue.value.id, loadMenuTreeOption, { immediate: true });
+  watch([() => formValue.value.id, showMenuFields], loadMenuTreeOption, { immediate: true });
   watch(metadataState, (state) => emit('metadata-ready', state.ready, state.error || ''), {
     immediate: true,
   });
@@ -571,6 +606,7 @@
   async function loadMenuTreeOption() {
     const version = ++menuVersion;
     menuError.value = '';
+    if (!showMenuFields.value) return;
     try {
       const options = await getMenuList(undefined, quietRequest);
       if (!disposed && version === menuVersion) {

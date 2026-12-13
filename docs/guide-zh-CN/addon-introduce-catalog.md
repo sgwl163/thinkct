@@ -18,23 +18,25 @@ HotGo 入口文件->隐式注入(hotgo/addons/modules)->注册所有插件->初�
 
 
 ### 目录结构
-- 详细介绍请参考：[目录结构](sys-catalog.md)
+
+默认生成 6 个文件，另有一份来源清单。业务目录由开发者或公共代码生成器按需添加。
+
+```text
+server/addons/
+├── modules/demo.go            静态注册
+├── .sources/demo.json         生成文件及摘要，随源码保留
+└── demo/
+    ├── addon.json             基本信息、资源范围、可选配置字段
+    ├── main.go                入口及路由绑定
+    ├── README.MD              开发说明
+    ├── logic/logic.go         业务包导入
+    └── router/genrouter/init.go  生成路由入口
 ```
-/server
-├── addons           
-│   ├── modules        
-│   ├── xxx插件 
-│   |   ├── api
-│   |   ├── consts
-│   |   ├── controller
-│   |   ├── crons
-│   |   ├── global
-│   |   ├── logic
-│   |   ├── model
-│   |   ├── queues
-│   |   ├── resource
-│   |   ├── router
-│   |   ├── service
-│   |   ├── main.go
-│   |   └── README.md
-```
+
+参考 FastAdmin 的 [插件生成命令](https://github.com/fastadminnet/fastadmin/blob/master/application/admin/command/Addon.php) 和 [配置字段模板](https://github.com/fastadminnet/fastadmin/blob/master/application/admin/command/Addon/stubs/config.stub)，HotGo 将插件信息和表单字段集中到编译时嵌入的清单。后台统一渲染配置，保留旧插件的独立页面。
+
+业务插件按需增加 `api`、`controller`、`model`、`logic` 和 `service`。可参照论坛在根目录用 `menu.go` 声明菜单、`schema.go` 定义全新安装结构。版本升级可放在 `upgrade.go`。需要初始化时可自行设置 `Routes.Init`。静态资源和模板按创建选项生成到 `server/resource/addons/<插件名>/`，定时任务和队列仅在有业务需要时添加。
+
+插件专属的数据访问代码放在插件内的 `dao/`、`dao/internal/`、`model/do/` 和 `model/entity/`。共用模型仍由宿主维护。生成模型不改变表的归属，独占表和共享依赖由开发者按实际情况在 `addon.json` 声明。打包优先收录插件目录，旧布局仍支持从宿主补齐声明的专属模型。
+
+详细步骤见[插件开发流程](addon-flow.md)。

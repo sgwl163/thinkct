@@ -74,7 +74,7 @@ func generateTableSingle(ctx context.Context, in generateTableSingleInput) error
 	if err != nil {
 		return err
 	}
-	tplView.ClearAssigns()
+	tplView := gview.New()
 	tplView.Assigns(gview.Params{
 		tplVarGroupName:          in.Group,
 		tplVarTableName:          in.TableName,

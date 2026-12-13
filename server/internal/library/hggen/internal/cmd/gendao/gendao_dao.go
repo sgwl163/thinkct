@@ -122,7 +122,7 @@ func generateDaoIndex(ctx context.Context, in generateDaoIndexInput) error {
 	if err != nil {
 		return err
 	}
-	tplView.ClearAssigns()
+	tplView := gview.New()
 	tplView.Assigns(gview.Params{
 		tplVarTableSharding:           in.IsSharding,
 		tplVarTableShardingPrefix:     in.NewTableName + "_",
@@ -154,7 +154,7 @@ func generateDaoInternal(ctx context.Context, in generateDaoInternalInput) error
 	if err != nil {
 		return err
 	}
-	tplView.ClearAssigns()
+	tplView := gview.New()
 	tplView.Assigns(gview.Params{
 		tplVarImportPrefix:            in.ImportPrefix,
 		tplVarTableName:               in.TableName,

@@ -57,7 +57,7 @@ func generateEntityContent(
 	if err != nil {
 		return "", fmt.Errorf("prepare entity imports for %q: %w", tableName, err)
 	}
-	tplView.ClearAssigns()
+	tplView := gview.New()
 	tplView.Assigns(gview.Params{
 		tplVarTableName:          tableName,
 		tplVarPackageImports:     packageImports,

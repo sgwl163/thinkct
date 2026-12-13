@@ -1,5 +1,12 @@
 <template>
   <div>
+    <n-alert type="info" :show-icon="false" class="mb-2">
+      本次预览：新增 {{ counts.create }} 个，覆盖 {{ counts.cover }} 个，跳过
+      {{ counts.skip }} 个，不生成 {{ counts.ignore }} 个。
+      <template v-if="menuSqlSkipped">
+        菜单 SQL 已存在，本次会跳过；新菜单路由冲突已在预览时检查。
+      </template>
+    </n-alert>
     <textarea id="copy-code" :value="content"></textarea>
     <n-tabs type="line" animated>
       <n-tab-pane v-for="(view, index) in views" :key="index" :name="view.name" :tab="view.name">
@@ -89,6 +96,16 @@
     }
     return tmpViews;
   });
+
+  const counts = computed(() => ({
+    create: views.value.filter((view: any) => view.meth === 1).length,
+    cover: views.value.filter((view: any) => view.meth === 2).length,
+    skip: views.value.filter((view: any) => view.meth === 3).length,
+    ignore: views.value.filter((view: any) => view.meth === 4).length,
+  }));
+  const menuSqlSkipped = computed(() =>
+    views.value.some((view: any) => view.name === 'source.sql' && view.meth === 3)
+  );
 
   function getFileExtension(path: string): string {
     const parts = path.split('.');

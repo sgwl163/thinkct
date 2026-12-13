@@ -98,7 +98,6 @@ type (
 
 var (
 	createdAt          = gtime.Now()
-	tplView            = gview.New()
 	defaultTypeMapping = map[DBFieldTypeName]CustomAttributeType{
 		"decimal": {
 			Type: "float64",

@@ -54,12 +54,21 @@ type Module interface {
 
 var (
 	modules = make(map[string]Module)
-	mLock   sync.Mutex
+	mLock   sync.RWMutex
 )
+
+var startedModules sync.Map
+
+// HasStarted records even a failed startup: bound handlers may still exist.
+func HasStarted(name string) bool {
+	_, ok := startedModules.Load(name)
+	return ok
+}
 
 // StartModules 启动所有已安装模块
 func StartModules(ctx context.Context, option *Option) (err error) {
 	for _, module := range filterInstalled() {
+		startedModules.Store(module.GetSkeleton().Name, true)
 		if err = module.Start(option); err != nil {
 			return
 		}
@@ -72,7 +81,10 @@ func StartModules(ctx context.Context, option *Option) (err error) {
 
 // StopModules 停止所有已安装模块
 func StopModules(ctx context.Context) {
-	for _, module := range filterInstalled() {
+	for _, module := range modules {
+		if !HasStarted(module.GetSkeleton().Name) {
+			continue
+		}
 		if err := module.Stop(); err != nil {
 			g.Log().Warningf(ctx, "StopModules err:%v, module:%v", err.Error(), module.GetSkeleton().Name)
 			time.Sleep(time.Second)
@@ -85,27 +97,30 @@ func StopModules(ctx context.Context) {
 func RegisterModule(m Module) Module {
 	mLock.Lock()
 	defer mLock.Unlock()
-	name := m.GetSkeleton().Name
-	_, ok := modules[name]
-	if ok {
-		panic("module repeat registration, name:" + name)
-	}
-
 	sk := m.GetSkeleton()
 	if sk == nil {
-		panic("module skeleton not initialized, name:" + name)
+		panic("module skeleton not initialized")
 	}
-
+	name := sk.Name
+	if _, ok := modules[name]; ok {
+		panic("module repeat registration, name:" + name)
+	}
 	sk.RootPath = GetModulePath(name)
 	modules[name] = m
 	return m
 }
 
+// LookupModule 直接按名称查找，后台输入未知插件名时返回 false。
+func LookupModule(name string) (Module, bool) {
+	mLock.RLock()
+	defer mLock.RUnlock()
+	m, ok := modules[name]
+	return m, ok
+}
+
 // GetModule 获取指定名称模块
 func GetModule(name string) Module {
-	mLock.Lock()
-	defer mLock.Unlock()
-	m, ok := modules[name]
+	m, ok := LookupModule(name)
 	if !ok {
 		panic("implement not found for interface " + name + ", forgot register?")
 	}
@@ -114,16 +129,13 @@ func GetModule(name string) Module {
 
 // GetSkeletons 获取所有模块骨架
 func GetSkeletons() (list []*Skeleton) {
-	var keys []string
-	for k := range modules {
-		keys = append(keys, k)
+	mLock.RLock()
+	list = make([]*Skeleton, 0, len(modules))
+	for _, m := range modules {
+		list = append(list, m.GetSkeleton())
 	}
-
-	sort.Strings(keys)
-
-	for _, v := range keys {
-		list = append(list, GetModule(v).GetSkeleton())
-	}
+	mLock.RUnlock()
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	return list
 }
 

@@ -8,14 +8,15 @@ package addons
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/gogf/gf/v2/errors/gerror"
-	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/text/gstr"
-	"go/token"
 	"hotgo/internal/consts"
 	"hotgo/internal/model"
 	"hotgo/utility/validate"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -28,129 +29,145 @@ type BuildOption struct {
 
 // Build 构建新插件
 func Build(ctx context.Context, option *BuildOption) (err error) {
-	var (
-		resourcePath = GetResourcePath(ctx)
-		buildPath    = "./" + consts.AddonsDir + "/" + option.Skeleton.Name
-		modulesPath  = "./" + consts.AddonsDir + "/modules/" + option.Skeleton.Name + ".go"
-		webApiPath   = gstr.Replace(option.Config.WebApiPath, "{$name}", option.Skeleton.Name)
-		webViewsPath = gstr.Replace(option.Config.WebViewsPath, "{$name}", option.Skeleton.Name)
-		replaces     = map[string]string{
-			"@{.label}":       option.Skeleton.Label,
-			"@{.name}":        option.Skeleton.Name,
-			"@{.group}":       strconv.Itoa(option.Skeleton.Group),
-			"@{.brief}":       option.Skeleton.Brief,
-			"@{.description}": option.Skeleton.Description,
-			"@{.author}":      option.Skeleton.Author,
-			"@{.version}":     option.Skeleton.Version,
-			"@{.hgVersion}":   consts.VersionApp, // HG 版本
-		}
-	)
-
-	if resourcePath == "" {
-		err = gerror.New("请先设置一个有效的插件资源路径，配置名称:'system.addonsResourcePath'")
-		return
-	}
-
-	if err = checkBuildDir(buildPath, modulesPath, webApiPath, webViewsPath); err != nil {
-		return
-	}
-
+	sourceMu.Lock()
+	defer sourceMu.Unlock()
 	sk := option.Skeleton
-	sk.RootPath = ""
-	meta := Manifest{Skeleton: sk, Format: 1, Namespace: "hg_addon_" + strings.ToLower(sk.Name) + "_", Tables: []string{}, Shared: []string{}}
-	if err = meta.Validate(sk.Name); err != nil {
+	if err := sourceName(sk.Name); err != nil {
 		return err
 	}
-	if token.Lookup(sk.Name).IsKeyword() || strings.EqualFold(sk.Name, "modules") {
-		return gerror.New("插件包名是保留字")
+	resourcePath := GetResourcePath(ctx)
+	roots := sourceRoots(sk.Name)
+	paths := map[int]string{0: GetModulePath(sk.Name), 4: resourcePath + "/addons/" + sk.Name}
+	for i, path := range paths {
+		abs, e := filepath.Abs(path)
+		if e != nil {
+			return e
+		}
+		want, e := filepath.Abs(roots[i])
+		if e != nil {
+			return e
+		}
+		if abs != want {
+			return fmt.Errorf("unsupported addon generator path %q", path)
+		}
+	}
+	outputs, err := renderSources(sk, option.Config.SrcPath, validate.InSlice(option.Extend, consts.AddonsExtendResourcePublic), validate.InSlice(option.Extend, consts.AddonsExtendResourceTemplate))
+	if err != nil {
+		return err
+	}
+	return publishSources(sk.Name, outputs)
+}
+
+// 创建和上传共用来源记录。先写业务文件，最后才接入 Go 注册入口。
+func publishSources(name string, outputs map[string][]byte) (err error) {
+	roots := sourceRoots(name)
+	for _, path := range append(roots, sourceRecord(name), sourcePending(name)) {
+		if _, e := sourceStat(path); !errors.Is(e, os.ErrNotExist) {
+			if e != nil {
+				return e
+			}
+			return fmt.Errorf("已有插件文件，未覆盖，请手动核对 %s", path)
+		}
+	}
+	hashes := sourceHashes{}
+	var created []string
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, file := range created {
+			if checkSource(file, hashes[file]) == nil {
+				_ = os.Remove(file)
+			}
+		}
+		for _, file := range created {
+			for dir := filepath.ToSlash(filepath.Dir(file)); dir != "."; dir = filepath.ToSlash(filepath.Dir(dir)) {
+				if dir == "addons/modules" {
+					break
+				}
+				if os.Remove(dir) != nil || dir == roots[0] || dir == roots[2] || dir == roots[3] || dir == roots[4] {
+					break
+				}
+			}
+		}
+	}()
+	for file, data := range outputs {
+		hashes[file] = sourceHash(data)
+		if file == roots[1] {
+			continue
+		}
+		if err = createSource(file, data, 0644); err != nil {
+			return err
+		}
+		created = append(created, file)
+	}
+	if err = writeSourceRecord(sourceRecord(name), hashes); err != nil {
+		return err
+	}
+	if err = createSource(roots[1], outputs[roots[1]], 0644); err != nil {
+		_ = os.Remove(sourceRecord(name))
+	}
+	return err
+}
+
+func renderSources(sk Skeleton, templates string, public, view bool) (map[string][]byte, error) {
+	replaces := map[string]string{
+		"@{.label}":       sk.Label,
+		"@{.name}":        sk.Name,
+		"@{.group}":       strconv.Itoa(sk.Group),
+		"@{.brief}":       sk.Brief,
+		"@{.description}": sk.Description,
+		"@{.author}":      sk.Author,
+		"@{.version}":     sk.Version,
+		"@{.hgVersion}":   consts.VersionApp, // HG 版本
+	}
+	sk.RootPath = ""
+	meta := Manifest{Skeleton: sk, Format: 1, Namespace: "hg_addon_" + strings.ToLower(sk.Name) + "_", Tables: []string{}, Shared: []string{}}
+	if err := meta.Validate(sk.Name); err != nil {
+		return nil, err
 	}
 	data, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	// scans directory recursively
-	list, err := gfile.ScanDirFunc(option.Config.SrcPath, "*", true, func(path string) string {
-		return path
+	roots := sourceRoots(sk.Name)
+	render := func(text string) []byte { return []byte(gstr.ReplaceByMap(text, replaces)) }
+	files := map[string][]byte{
+		roots[0] + "/addon.json": data,
+		roots[1]:                 render(importModules),
+	}
+	if public {
+		files[roots[4]+"/public/default"] = []byte(sk.Name)
+	}
+	if view {
+		files[roots[4]+"/template/home/index.html"] = []byte(resourceTemplateHomeFile)
+	}
+	if templates == "" {
+		return nil, fmt.Errorf("empty addon template path")
+	}
+	err = filepath.WalkDir(templates, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			_, err := sourceStat(path)
+			return err
+		}
+		rel, err := filepath.Rel(templates, path)
+		if err != nil {
+			return err
+		}
+		rel = strings.TrimSuffix(filepath.ToSlash(rel), ".template")
+		dest := roots[0] + "/" + rel
+		if !fs.ValidPath(rel) || files[dest] != nil {
+			return fmt.Errorf("invalid or duplicate template %s", path)
+		}
+		b, err := readSource(path)
+		if err != nil {
+			return err
+		}
+		files[dest] = render(string(b))
+		return nil
 	})
-
-	if err != nil {
-		return
-	}
-
-	for _, path := range list {
-		if !gfile.IsReadable(path) {
-			err = gerror.Newf("file：%v is unreadable, please check permissions", path)
-			return
-		}
-
-		if gfile.IsDir(path) {
-			continue
-		}
-
-		flowFile := gstr.ReplaceByMap(path, map[string]string{
-			gfile.RealPath(option.Config.SrcPath): "",
-			".template":                           "",
-		})
-		flowFile = buildPath + "/" + flowFile
-
-		content := gstr.ReplaceByMap(gfile.GetContents(path), replaces)
-
-		if err = gfile.PutContents(flowFile, content); err != nil {
-			return gerror.Wrapf(err, "写入插件文件失败：%s", flowFile)
-		}
-	}
-
-	if err = gfile.PutContents(buildPath+"/addon.json", string(data)); err != nil {
-		return err
-	}
-	// 隐式注入插件
-	if err = gfile.PutContents(modulesPath, gstr.ReplaceByMap(importModules, replaces)); err != nil {
-		return
-	}
-
-	// webApi
-	if err = gfile.PutContents(webApiPath+"/config/index.ts", gstr.ReplaceByMap(webApiLayout, replaces)); err != nil {
-		return
-	}
-
-	// web插件配置主页面
-	if err = gfile.PutContents(webViewsPath+"/config/BasicSetting.vue", gstr.ReplaceByMap(webConfigBasicSetting, replaces)); err != nil {
-		return
-	}
-
-	// web插件基础配置页面
-	if err = gfile.PutContents(webViewsPath+"/config/system.vue", gstr.ReplaceByMap(webConfigSystem, replaces)); err != nil {
-		return
-	}
-
-	// 创建静态目录
-	if validate.InSlice(option.Extend, consts.AddonsExtendResourcePublic) {
-		_, staticPath := StaticPath(option.Skeleton.Name, resourcePath)
-		content := fmt.Sprintf(resourcePublicDefaultFile, option.Skeleton.Label)
-		if err = gfile.PutContents(staticPath+"/default", content); err != nil {
-			return
-		}
-	}
-
-	// 创建模板目录
-	if validate.InSlice(option.Extend, consts.AddonsExtendResourceTemplate) {
-		viewPath := ViewPath(option.Skeleton.Name, resourcePath)
-		if err = gfile.PutContents(viewPath+"/home/index.html", resourceTemplateHomeFile); err != nil {
-			return
-		}
-	}
-	return
-}
-
-func checkBuildDir(paths ...string) (err error) {
-	if len(paths) == 0 {
-		return
-	}
-
-	for _, path := range paths {
-		if gfile.Exists(path) {
-			return gerror.Newf("插件已存在，请换一个插件名称或者经确认无误后依次删除文件夹： [%v] 后重新生成", strings.Join(paths, "、\t"))
-		}
-	}
-	return
+	return files, err
 }

@@ -11,6 +11,8 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
+	hgexampleDao "hotgo/addons/hgexample/dao"
+	"hotgo/addons/hgexample/model/entity"
 	"hotgo/addons/hgexample/model/input/sysin"
 	"hotgo/addons/hgexample/service"
 	"hotgo/internal/consts"
@@ -18,7 +20,6 @@ import (
 	"hotgo/internal/library/contexts"
 	"hotgo/internal/library/hgorm"
 	"hotgo/internal/library/hgorm/handler"
-	"hotgo/internal/model/entity"
 )
 
 type sSysTreeTable struct{}
@@ -33,13 +34,13 @@ func init() {
 
 // Model Orm模型
 func (s *sSysTreeTable) Model(ctx context.Context, option ...*handler.Option) *gdb.Model {
-	return handler.Model(dao.AddonHgexampleTable.Ctx(ctx), option...)
+	return handler.Model(hgexampleDao.AddonHgexampleTable.Ctx(ctx), option...)
 }
 
 // List 获取列表
 func (s *sSysTreeTable) List(ctx context.Context, in *sysin.TreeTableListInp) (list []*sysin.TreeTableListModel, totalCount int, err error) {
 	mod := s.Model(ctx)
-	cols := dao.AddonHgexampleTable.Columns()
+	cols := hgexampleDao.AddonHgexampleTable.Columns()
 
 	if in.Title != "" {
 		mod = mod.WhereLike(cols.Title, "%"+in.Title+"%")
@@ -106,13 +107,13 @@ func (s *sSysTreeTable) List(ctx context.Context, in *sysin.TreeTableListInp) (l
 
 // Edit 修改/新增
 func (s *sSysTreeTable) Edit(ctx context.Context, in *sysin.TableEditInp) (err error) {
-	cols := dao.AddonHgexampleTable.Columns()
-	if err = hgorm.IsUnique(ctx, &dao.AddonHgexampleTable, g.Map{cols.Qq: in.Qq}, "QQ号码已存在，请换一个", in.Id); err != nil {
+	cols := hgexampleDao.AddonHgexampleTable.Columns()
+	if err = hgorm.IsUnique(ctx, &hgexampleDao.AddonHgexampleTable, g.Map{cols.Qq: in.Qq}, "QQ号码已存在，请换一个", in.Id); err != nil {
 		return
 	}
 
 	return g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) (err error) {
-		in.Pid, in.Level, in.Tree, err = hgorm.AutoUpdateTree(ctx, &dao.AddonHgexampleTable, in.Id, in.Pid)
+		in.Pid, in.Level, in.Tree, err = hgorm.AutoUpdateTree(ctx, &hgexampleDao.AddonHgexampleTable, in.Id, in.Pid)
 		if err != nil {
 			return err
 		}
@@ -155,7 +156,7 @@ func (s *sSysTreeTable) Delete(ctx context.Context, in *sysin.TableDeleteInp) (e
 // Select 关系树选项列表
 func (s *sSysTreeTable) Select(ctx context.Context) (list []*sysin.TableTree, err error) {
 	var models []*entity.AddonHgexampleTable
-	if err = dao.AddonHgexampleTable.Ctx(ctx).Order("pid asc,id asc,sort asc").Scan(&models); err != nil {
+	if err = hgexampleDao.AddonHgexampleTable.Ctx(ctx).Order("pid asc,id asc,sort asc").Scan(&models); err != nil {
 		err = gerror.Wrap(err, "获取关系树选项列表失败！")
 		return
 	}

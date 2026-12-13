@@ -22,11 +22,14 @@ type AddonsListInp struct {
 }
 
 type AddonsListModel struct {
+	PendingBuild bool   `json:"pendingBuild,omitempty"`
+	HasSettings  bool   `json:"hasSettings"`
+	CanUpgrade   bool   `json:"canUpgrade"`
+	SourceScope  string `json:"sourceScope"`
 	addons.Skeleton
 	GroupName      string `json:"groupName"        dc:"分组名称"`
 	InstallVersion string `json:"installVersion"   dc:"安装版本"`
 	InstallStatus  int    `json:"installStatus"    dc:"安装状态"`
-	CanSave        bool   `json:"canSave"          dc:"是否可以更新"`
 }
 
 // AddonsBuildInp 提交生成
@@ -50,7 +53,7 @@ func (in *AddonsBuildInp) Filter(ctx context.Context) (err error) {
 
 // AddonsInstallInp 安装模块
 type AddonsInstallInp struct {
-	addons.Skeleton
+	Name string `json:"name" v:"required#插件名称不能为空"`
 }
 
 // AddonsUpgradeInp 更新模块
@@ -63,73 +66,20 @@ type AddonsUnInstallInp struct {
 	addons.Skeleton
 }
 
-type AddonsInventoryInp struct {
-	Name string `json:"name"`
+type AddonsRemovalInp struct {
+	Name      string `json:"name" v:"required#插件名称不能为空"`
+	Digest    string `json:"digest" dc:"留空预览，执行时提交预览摘要"`
+	Confirmed bool   `json:"confirmed" dc:"已确认操作不可逆且所有实例及工作进程已停止"`
 }
 
-func (in *AddonsInventoryInp) Filter(ctx context.Context) error {
-	if !gregex.IsMatchString(`^[a-zA-Z]\w{1,23}$`, in.Name) {
-		return gerror.New("插件名称格式不正确")
-	}
-	return nil
+type AddonsRemovalModel struct {
+	Digest string   `json:"digest"`
+	Items  []string `json:"items"`
 }
 
-type AddonsInventoryModel struct {
-	Name      string   `json:"name"`
-	Version   string   `json:"version"`
-	Namespace string   `json:"namespace"`
-	Tables    []string `json:"tables"`
-	Shared    []string `json:"shared"`
-	Blocked   string   `json:"blocked"`
-	Actions   []string `json:"actions"`
-}
-
-type AddonsSubmitJobInp struct {
-	AddonsInventoryInp
-	ConfirmName string `json:"confirmName"`
-	Action      string `json:"action"`
-	Version     string `json:"version"`
-}
-
-func (in *AddonsSubmitJobInp) Filter(ctx context.Context) error {
-	if err := in.AddonsInventoryInp.Filter(ctx); err != nil {
-		return err
-	}
-	if in.ConfirmName != in.Name {
-		return gerror.New("请输入完整插件名确认操作")
-	}
-	if in.Version == "" {
-		return gerror.New("插件版本不能为空")
-	}
-	switch in.Action {
-	case "uninstall", "pack", "delete", "restore":
-		return nil
-	default:
-		return gerror.New("不支持的离线维护操作")
-	}
-}
-
-type AddonsJobStatusInp struct {
-	ID string `json:"id"`
-}
-
-func (in *AddonsJobStatusInp) Filter(ctx context.Context) error {
-	if !gregex.IsMatchString(`^[a-f0-9]{32}$`, in.ID) {
-		return gerror.New("任务编号无效")
-	}
-	return nil
-}
-
-type AddonsJobModel struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Action   string `json:"action"`
-	Version  string `json:"version"`
-	Status   string `json:"status"`
-	Actor    int64  `json:"actor,omitempty"`
-	Digest   string `json:"digest,omitempty"`
-	Summary  string `json:"summary,omitempty"`
-	Phase    string `json:"phase,omitempty"`
-	Message  string `json:"message,omitempty"`
-	Download bool   `json:"download,omitempty"`
+type AddonsUploadModel struct {
+	PendingBuild bool   `json:"pendingBuild,omitempty"`
+	Name         string `json:"name"`
+	Version      string `json:"version"`
+	Scope        string `json:"scope"`
 }

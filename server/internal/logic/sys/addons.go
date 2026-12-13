@@ -7,12 +7,15 @@ package sys
 
 import (
 	"context"
+	"database/sql"
 	"github.com/gogf/gf/v2/errors/gerror"
-	"github.com/gogf/gf/v2/text/gstr"
+	"github.com/gogf/gf/v2/frame/g"
 	"hotgo/internal/consts"
 	"hotgo/internal/dao"
 	"hotgo/internal/library/addons"
+	"hotgo/internal/library/addontransfer"
 	"hotgo/internal/library/casbin"
+	"hotgo/internal/library/contexts"
 	"hotgo/internal/library/dict"
 	"hotgo/internal/model/entity"
 	"hotgo/internal/model/input/form"
@@ -32,7 +35,8 @@ func init() {
 
 // List 获取列表
 func (s *sSysAddons) List(ctx context.Context, in *sysin.AddonsListInp) (list []*sysin.AddonsListModel, totalCount int, err error) {
-	sks := addons.GetSkeletons()
+	pending := addons.PendingSources()
+	sks := append(pending, addons.GetSkeletons()...)
 	if len(sks) == 0 {
 		return
 	}
@@ -49,46 +53,45 @@ func (s *sSysAddons) List(ctx context.Context, in *sysin.AddonsListInp) (list []
 		byName[record.Name] = record
 	}
 	_, perPage, offset := form.CalPage(in.Page, in.PerPage)
-	for _, skeleton := range sks {
-		row := new(sysin.AddonsListModel)
-		row.Skeleton = *skeleton
-
-		if in.Group > 0 {
-			if row.Skeleton.Group != in.Group {
-				continue
-			}
+	isMySQL := g.DB().GetConfig().Type == "mysql"
+	for i, skeleton := range sks {
+		if in.Group > 0 && skeleton.Group != in.Group {
+			continue
 		}
-
-		if in.Name != "" {
-			if row.Skeleton.Label != in.Name && row.Skeleton.Name != in.Name {
-				continue
-			}
+		if in.Name != "" && skeleton.Label != in.Name && skeleton.Name != in.Name {
+			continue
 		}
-
-		install := byName[skeleton.Name]
-		if install == nil {
-			row.InstallStatus = consts.AddonsInstallStatusNo
-			row.InstallVersion = "v0.0.0"
-		} else {
-			row.InstallStatus = install.Status
-			row.InstallVersion = install.Version
-			row.CanSave = gstr.CompareVersion(row.Skeleton.Version, install.Version) > 0
+		status, version := consts.AddonsInstallStatusNo, "v0.0.0"
+		if i < len(pending) {
+			status, version = 0, ""
+		} else if install := byName[skeleton.Name]; install != nil {
+			status, version = install.Status, install.Version
 		}
-
-		if in.Status > 0 {
-			if row.InstallStatus != in.Status {
-				continue
-			}
+		if in.Status > 0 && status != in.Status {
+			continue
 		}
-
 		totalCount++
 		if totalCount <= offset || len(list) >= perPage {
 			continue
+		}
+
+		// 只为当前页计算升级和配置入口。
+		row := &sysin.AddonsListModel{PendingBuild: i < len(pending)}
+		row.Skeleton, row.InstallStatus, row.InstallVersion = *skeleton, status, version
+		if isMySQL && (status == consts.AddonsInstallStatusOk || status == consts.AddonsInstallStatusUn || status == consts.AddonsInstallStatusUpgrading) {
+			_, planErr := addons.UpgradePlan(skeleton.GetModule(), version)
+			row.CanUpgrade = planErr == nil
 		}
 		if row.Skeleton.Logo == "" {
 			row.Skeleton.Logo = consts.AddonsGroupIconMap[row.Skeleton.Group]
 		}
 
+		if !row.PendingBuild && row.InstallStatus != consts.AddonsInstallStatusDeletePartial && row.InstallStatus != consts.AddonsInstallStatusDeleted {
+			if manifest, ok := addons.Inventory(skeleton.Name); ok {
+				row.SourceScope = manifest.SourceScope(skeleton.Name)
+				row.HasSettings = status == consts.AddonsInstallStatusOk && version == skeleton.Version && len(manifest.Settings) > 0 && (row.SourceScope != "" || manifest.Validate(skeleton.Name) == nil)
+			}
+		}
 		row.GroupName = dict.GetOptionLabel(consts.AddonsGroupOptions, row.Skeleton.Group)
 		list = append(list, row)
 	}
@@ -96,15 +99,37 @@ func (s *sSysAddons) List(ctx context.Context, in *sysin.AddonsListInp) (list []
 	return
 }
 
+// PackSource 打包插件源码，无需先安装插件。
+func (s *sSysAddons) PackSource(ctx context.Context, name string) ([]byte, error) {
+	if contexts.GetModule(ctx) != consts.AppAdmin || contexts.GetUserId(ctx) <= 0 {
+		return nil, gerror.New("请先登录后台")
+	}
+	if !service.AdminRole().Verify(ctx, "/addons/packSource", "POST") {
+		return nil, gerror.New("无权打包插件源码")
+	}
+	lock, err := lockGenerationRecord(0)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+
+	cols := dao.SysAddonsInstall.Columns()
+	count, err := dao.SysAddonsInstall.Ctx(ctx).Where(cols.Name, name).
+		WhereIn(cols.Status, []int{consts.AddonsInstallStatusDeletePartial, consts.AddonsInstallStatusDeleted}).Count()
+	if err != nil {
+		return nil, gerror.Wrap(err, "读取插件状态失败")
+	}
+	if count > 0 {
+		return nil, gerror.New("插件正在删除或已删除，无法打包源码")
+	}
+	return addons.PackSource(name)
+}
+
 // Build 提交生成
 func (s *sSysAddons) Build(ctx context.Context, in *sysin.AddonsBuildInp) (err error) {
-	lock := generationLock(0)
-	locked, err := lock.TryLock()
+	lock, err := lockGenerationRecord(0)
 	if err != nil {
-		return gerror.Wrap(err, "获取插件生成锁失败")
-	}
-	if !locked {
-		return gerror.New("插件或代码生成正在操作，请稍后重试")
+		return err
 	}
 	defer lock.Close()
 
@@ -135,14 +160,11 @@ func (s *sSysAddons) Upgrade(ctx context.Context, in *sysin.AddonsUpgradeInp) (e
 	return s.changeWithMenus(ctx, in.Name, true)
 }
 
-func (s *sSysAddons) changeWithMenus(ctx context.Context, name string, upgrade bool) error {
-	lock := generationLock(0)
-	locked, err := lock.TryLock()
+// 安装、升级、停用共用同一套操作锁。卸载和删除的预览确认由 Remove 处理。
+func withAddon(ctx context.Context, name string, change func(*addonWithMenus, *sql.Conn) error) error {
+	lock, err := lockGenerationRecord(0)
 	if err != nil {
-		return gerror.Wrap(err, "获取插件菜单操作锁失败")
-	}
-	if !locked {
-		return gerror.New("插件或代码生成正在操作，请稍后重试")
+		return err
 	}
 	defer lock.Close()
 	module, err := registeredAddon(name)
@@ -150,35 +172,54 @@ func (s *sSysAddons) changeWithMenus(ctx context.Context, name string, upgrade b
 		return err
 	}
 	wrapped := &addonWithMenus{Module: module, ctx: ctx}
-	if upgrade {
-		err = addons.Upgrade(wrapped)
-	} else {
-		err = addons.Install(wrapped)
+	if g.DB().GetConfig().Type != "mysql" {
+		return change(wrapped, nil)
 	}
+	db, err := g.DB().Master()
 	if err != nil {
 		return err
 	}
-	// 提交之后刷新权限，避免把最终回滚的菜单发布到权限缓存。
-	if err = casbin.Refresh(ctx); err != nil {
-		return gerror.Wrap(err, "插件及菜单已保存，但权限刷新失败，请重启服务后刷新页面")
+	conn, release, err := addontransfer.Lock(ctx, db)
+	if err != nil {
+		return err
 	}
-	return nil
+	defer release()
+	return change(wrapped, conn)
 }
 
-// UnInstall 卸载模块
+func (s *sSysAddons) changeWithMenus(ctx context.Context, name string, upgrade bool) error {
+	return withAddon(ctx, name, func(wrapped *addonWithMenus, conn *sql.Conn) error {
+		var err error
+		if conn != nil && dao.SysAddonsInstall.Table() == "hg_sys_addons_install" {
+			if upgrade {
+				canInstall := service.AdminRole().Verify(ctx, "/addons/install", "POST")
+				wrapped.run, err = addontransfer.BeginUpgrade(ctx, conn, wrapped.Module, canInstall)
+			} else {
+				wrapped.fresh, wrapped.run, err = addontransfer.PrepareInstall(ctx, conn, name)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if wrapped.run != nil {
+			err = wrapped.completeUpgrade(ctx)
+		} else if upgrade {
+			err = addons.Upgrade(wrapped)
+		} else {
+			err = addons.Install(wrapped)
+		}
+		if err != nil {
+			return err
+		}
+		// 提交之后刷新权限，避免把最终回滚的菜单发布到权限缓存。
+		if err = casbin.Refresh(ctx); err != nil {
+			return gerror.Wrap(err, "插件及菜单已保存，但权限刷新失败，请重启服务后刷新页面")
+		}
+		return nil
+	})
+}
+
+// UnInstall 保留原停用接口
 func (s *sSysAddons) UnInstall(ctx context.Context, in *sysin.AddonsUnInstallInp) (err error) {
-	lock := generationLock(0)
-	locked, err := lock.TryLock()
-	if err != nil {
-		return gerror.Wrap(err, "获取插件操作锁失败")
-	}
-	if !locked {
-		return gerror.New("插件或代码生成正在操作，请稍后重试")
-	}
-	defer lock.Close()
-	module, err := registeredAddon(in.Name)
-	if err != nil {
-		return err
-	}
-	return addons.UnInstall(module)
+	return withAddon(ctx, in.Name, func(m *addonWithMenus, _ *sql.Conn) error { return addons.UnInstall(m) })
 }

@@ -49,6 +49,7 @@ func NewMiddleware() *sMiddleware {
 			"/admin/genCodes/preview":  struct{}{}, // 预览代码
 		},
 		NotRecordRequest: g.Map{
+			"/admin/addons/uploadZip":  struct{}{}, // 私有插件 ZIP，不记录请求体
 			"/admin/upload/file":       struct{}{}, // 上传文件
 			"/admin/upload/uploadPart": struct{}{}, // 上传分片
 		},

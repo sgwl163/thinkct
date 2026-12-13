@@ -1,0 +1,24 @@
+{
+  "label": "社区论坛系统",
+  "name": "forum",
+  "brief": "社区论坛",
+  "description": "社区论坛系统",
+  "author": "HotGo",
+  "version": "v1.0.0",
+  "group": 1,
+  "format": 1,
+  "namespace": "hg_forum_",
+  "tables": [
+    "hg_forum_category",
+    "hg_forum_comment",
+    "hg_forum_interaction",
+    "hg_forum_report",
+    "hg_forum_topic",
+    "hg_forum_user_follow"
+  ],
+  "shared": [],
+  "settings": [
+    {"key":"allowTopics","label":"允许发帖","type":"switch","default":true},
+    {"key":"allowComments","label":"允许评论和回复","type":"switch","default":true}
+  ]
+}

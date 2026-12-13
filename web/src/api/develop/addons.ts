@@ -8,20 +8,30 @@ export function List(params) {
   });
 }
 
-export function View(params) {
-  return http.request({
-    url: '/addons/view',
-    method: 'GET',
-    params,
-  });
+export type SettingValue = string | number | boolean;
+
+export interface SettingField {
+  key: string;
+  label: string;
+  type: 'text' | 'textarea' | 'number' | 'switch' | 'select';
+  default: SettingValue;
+  required?: boolean;
+  help?: string;
+  options?: { label: string; value: string }[];
 }
 
-export function Status(params) {
-  return http.request({
-    url: '/addons/status',
-    method: 'POST',
-    params,
-  });
+interface AddonSettings {
+  name: string;
+  fields: SettingField[];
+  values: Record<string, SettingValue>;
+}
+
+export function Settings(name: string) {
+  return http.request<AddonSettings>({ url: '/addons/settings', method: 'get', params: { name } });
+}
+
+export function SaveSettings(params: Pick<AddonSettings, 'name' | 'values'>) {
+  return http.request({ url: '/addons/saveSettings', method: 'post', params });
 }
 
 export function Build(params) {
@@ -32,7 +42,7 @@ export function Build(params) {
   });
 }
 
-export function Install(params) {
+export function Install(params: { name: string }) {
   return http.request({
     url: '/addons/install',
     method: 'post',
@@ -56,103 +66,80 @@ export function UnInstall(params) {
   });
 }
 
-export const maintenancePaths = {
-  inventory: '/addons/inventory',
-  submit: '/addons/submitJob',
-  status: '/addons/jobStatus',
-  upload: '/addons/uploadZip',
-  confirm: '/addons/confirmJob',
-  download: '/addons/downloadZip',
-};
+interface RemovalPlan {
+  digest: string;
+  items: string[];
+}
 
-const quietRequest = { isShowErrorMessage: false };
+interface RemovalInput {
+  name: string;
+  digest: string;
+  confirmed: boolean;
+}
 
-export type JobAction = 'uninstall' | 'pack' | 'delete' | 'restore';
+export function Purge(params: RemovalInput) {
+  return http.request<RemovalPlan>({
+    url: '/addons/purge',
+    method: 'post',
+    params,
+    timeout: 120000,
+  });
+}
 
-export interface AddonInventory {
+export function Delete(params: RemovalInput) {
+  return http.request<RemovalPlan>({
+    url: '/addons/delete',
+    method: 'post',
+    params,
+    timeout: 120000,
+  });
+}
+
+export interface UploadedAddon {
   name: string;
   version: string;
-  namespace: string;
-  tables: string[];
-  shared: string[];
-  blocked: string;
-  actions: JobAction[];
-}
-
-export interface AddonJob {
-  id: string;
-  name: string;
-  version: string;
-  action: JobAction | 'import';
-  status: 'pending' | 'running' | 'confirm' | 'done' | 'failed';
-  phase?: string;
-  message?: string;
-  summary?: string;
-  download?: boolean;
-}
-
-export function Inventory(name: string) {
-  return http.request<AddonInventory>(
-    { url: maintenancePaths.inventory, method: 'get', params: { name } },
-    quietRequest
-  );
-}
-
-export function SubmitJob(params: {
-  name: string;
-  version: string;
-  action: JobAction;
-  confirmName: string;
-}) {
-  return http.request<AddonJob>(
-    { url: maintenancePaths.submit, method: 'post', params },
-    quietRequest
-  );
-}
-
-export function JobStatus(id: string, signal: AbortSignal) {
-  return http.request<AddonJob>(
-    { url: maintenancePaths.status, method: 'get', params: { id }, signal },
-    quietRequest
-  );
+  scope: string;
+  pendingBuild?: boolean;
 }
 
 export function UploadZip(file: File) {
-  const params = new FormData();
-  params.append('file', file);
-  return http.request<AddonJob>(
-    {
-      url: maintenancePaths.upload,
-      method: 'post',
-      params,
-      headers: { 'Content-Type': 'multipart/form-data' },
-    },
-    quietRequest
-  );
+  const data = new FormData();
+  data.append('file', file);
+  return http.request<UploadedAddon>({
+    url: '/addons/uploadZip',
+    method: 'post',
+    params: data,
+    timeout: 120000,
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
 }
 
-export function ConfirmJob(id: string) {
-  return http.request<AddonJob>(
-    { url: maintenancePaths.confirm, method: 'post', params: { id } },
-    quietRequest
-  );
-}
-
-export async function DownloadZip(id: string) {
+export async function PackSource({ name }: { name: string }) {
   const blob = await http.request<Blob>(
-    { url: maintenancePaths.download, method: 'get', params: { id }, responseType: 'blob' },
-    { ...quietRequest, isTransformResponse: false }
+    {
+      url: '/addons/packSource',
+      method: 'post',
+      params: { name },
+      responseType: 'blob',
+      timeout: 120000,
+    },
+    { isTransformResponse: false }
   );
-  // Rejected downloads can still arrive as a JSON error envelope over HTTP 200.
-  const signature = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
-  if (signature[0] !== 0x50 || signature[1] !== 0x4b || signature[2] !== 3 || signature[3] !== 4) {
-    const error = /json/i.test(blob.type)
-      ? await blob
-          .text()
-          .then(JSON.parse)
-          .catch(() => null)
-      : null;
-    throw new Error(error?.message || '服务器未返回有效的 ZIP 文件');
+  if ((await blob.slice(0, 4).text()) !== 'PK\x03\x04') {
+    const error = await blob.slice(0, 4096).text();
+    let reason = '插件源码打包失败';
+    try {
+      const result = JSON.parse(error);
+      reason = result.message || result.msg || reason;
+    } catch {
+      /* 非 JSON 响应 */
+    }
+    throw new Error(reason);
   }
-  return blob;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${name}-source.zip`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }

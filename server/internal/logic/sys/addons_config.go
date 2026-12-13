@@ -13,6 +13,7 @@ import (
 	"hotgo/internal/model/input/sysin"
 	"hotgo/internal/service"
 	"hotgo/utility/simple"
+	"strings"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -51,7 +52,7 @@ func (s *sSysAddonsConfig) GetConfigByGroup(ctx context.Context, in *sysin.GetAd
 		cols   = dao.SysAddonsConfig.Columns()
 	)
 
-	if err = mod.Fields(cols.Key, cols.Value, cols.Type).
+	if err = mod.Fields(cols.Key, cols.Value, cols.Type, cols.Group).
 		Where(cols.AddonName, in.AddonName).
 		Where(cols.Group, in.Group).
 		Scan(&models); err != nil {
@@ -62,6 +63,9 @@ func (s *sSysAddonsConfig) GetConfigByGroup(ctx context.Context, in *sysin.GetAd
 		res = new(sysin.GetAddonsConfigModel)
 		res.List = make(g.Map, len(models))
 		for _, v := range models {
+			if v.Group == settingsGroup && strings.HasPrefix(v.Key, settingsPrefix) {
+				continue
+			}
 			val, err := s.ConversionType(ctx, v)
 			if err != nil {
 				return nil, err
@@ -135,6 +139,9 @@ func (s *sSysAddonsConfig) getConfigByKey(key string, models []*entity.SysAddons
 	}
 
 	for _, v := range models {
+		if v.Group == settingsGroup && strings.HasPrefix(v.Key, settingsPrefix) {
+			continue
+		}
 		if key == v.Key {
 			return v
 		}

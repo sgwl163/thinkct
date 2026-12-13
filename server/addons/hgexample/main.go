@@ -9,10 +9,8 @@ import (
 	_ "embed"
 
 	"github.com/gogf/gf/v2/net/ghttp"
-	_ "hotgo/addons/hgexample/crons"
 	"hotgo/addons/hgexample/global"
 	_ "hotgo/addons/hgexample/logic"
-	_ "hotgo/addons/hgexample/queues"
 	"hotgo/addons/hgexample/router"
 	"hotgo/internal/library/addons"
 	"hotgo/internal/service"

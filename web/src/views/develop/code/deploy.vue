@@ -95,6 +95,9 @@
           title="预览代码"
           style="width: 95%"
         >
+          <n-alert v-if="previewFormRevision !== formRevision" type="warning" class="mb-2">
+            配置已变更，请关闭预览并重新预览后再生成。
+          </n-alert>
           <PreviewTab :previewModel="previewModel" />
           <template #action>
             <n-space justify="end">
@@ -148,6 +151,7 @@
   const formBtnLoading = ref(false);
   const formBtnPreviewLoading = ref(false);
   const previewModel = ref<any>();
+  const previewFormRevision = ref(-1);
   const dialog = useDialog();
   const notification = useNotification();
   const buildMessage = ref('');
@@ -392,6 +396,7 @@
       const res = await Preview(form, { isShowErrorMessage: false });
       if (!isCurrentPreview()) return;
       previewModel.value = res;
+      previewFormRevision.value = formRevision;
       showModal.value = true;
     } catch (error: any) {
       if (isCurrentPreview()) {
@@ -404,11 +409,31 @@
 
   function submitBuild() {
     if (formBtnLoading.value || !loaded.value || !ensureMetadataReady()) return;
+    if (previewFormRevision.value !== formRevision || !previewModel.value) {
+      message.warning('配置已变更，请重新预览后再生成。');
+      return;
+    }
     const id = routeGenId.value;
     const version = requestVersion;
+    const files = Object.entries(previewModel.value.views ?? {}).map(([name, raw]) => ({
+      name,
+      ...(raw as any),
+    }));
+    const overwrites = files
+      .filter((file) => file.meth === 2)
+      .map((file) => file.path || file.name);
+    const skipped = files.filter((file) => file.meth === 3).length;
+    const menuSql = files.find((file) => file.name === 'source.sql');
+    const menuNote =
+      menuSql?.meth === 3 ? '已有菜单 SQL 将跳过；新菜单路由冲突已在预览时检查。' : '';
+    const overwriteList = overwrites.slice(0, 6).join('、');
+    const omitted = overwrites.length > 6 ? `等 ${overwrites.length} 个文件` : '';
+    const summary = overwrites.length
+      ? `将覆盖 ${overwriteList}${omitted}${skipped ? `；另有 ${skipped} 个文件会跳过` : ''}。${menuNote}确认继续吗？`
+      : `本次不会覆盖已有文件${skipped ? `，有 ${skipped} 个文件会跳过` : ''}。${menuNote}确认提交生成吗？`;
     dialog.info({
-      title: '提示',
-      content: '你确定要提交生成吗？',
+      title: '确认生成',
+      content: summary,
       positiveText: '确定',
       negativeText: '取消',
       onPositiveClick: () => {

@@ -404,9 +404,9 @@ func (l *gCurd) loadView(ctx context.Context, in *CurdPreviewInput) (err error) 
 	importApi := gstr.Replace(temp.ApiPath, "./", modName+"/") + "/" + strings.ToLower(in.In.VarName)
 	importInput := gstr.Replace(temp.InputPath, "./", modName+"/")
 	importController := gstr.Replace(temp.ControllerPath, "./", modName+"/")
-	importService := "hotgo/internal/service"
+	dataRoot := modName + "/internal"
 	if temp.IsAddon {
-		importService = "hotgo/addons/" + in.In.AddonName + "/service"
+		dataRoot = modName + "/addons/" + in.In.AddonName
 	}
 
 	in.options.ImportWebApi = "@/api/" + webModulePath(temp.WebApiPath, "api", in.In.VarName)
@@ -433,12 +433,14 @@ func (l *gCurd) loadView(ctx context.Context, in *CurdPreviewInput) (err error) 
 		"importApi":        importApi,                                                   // 导入goApi包
 		"importInput":      importInput,                                                 // 导入input包
 		"importController": importController,                                            // 导入控制器包
-		"importService":    importService,                                               // 导入业务服务
-		"importWebApi":     in.options.ImportWebApi,                                     // 导入webApi
-		"apiPrefix":        in.options.ApiPrefix,                                        // API URL and permission prefix
-		"routePrefix":      in.options.RoutePrefix,                                      // Path relative to the mounted router group
-		"componentPrefix":  componentPrefix,                                             // vue子组件前缀
-		"in":               in.In,                                                       // 在模版中使用`in`参数,如:插件目录名称
+		"importDao":        dataRoot + "/dao",
+		"importEntity":     dataRoot + "/model/entity",
+		"importService":    dataRoot + "/service",   // 导入业务服务
+		"importWebApi":     in.options.ImportWebApi, // 导入webApi
+		"apiPrefix":        in.options.ApiPrefix,    // API URL and permission prefix
+		"routePrefix":      in.options.RoutePrefix,  // Path relative to the mounted router group
+		"componentPrefix":  componentPrefix,         // vue子组件前缀
+		"in":               in.In,                   // 在模版中使用`in`参数,如:插件目录名称
 	})
 
 	in.view = view
@@ -467,6 +469,9 @@ func (l *gCurd) DoBuild(ctx context.Context, in *CurdBuildInput) (err error) {
 	// 前置操作
 	if len(in.BeforeEvent) > 0 {
 		for name, f := range in.BeforeEvent {
+			if name == "runDao" && in.PreviewIn.template.IsAddon {
+				continue
+			}
 			if gstr.InArray(in.PreviewIn.options.AutoOps, name) {
 				if err = f(ctx); err != nil {
 					return gerror.Newf("in doBuild operation beforeEvent to '%s' failed:%v", name, err)
@@ -544,6 +549,12 @@ func (l *gCurd) DoPreview(ctx context.Context, in *CurdPreviewInput) (res *sysin
 		return nil, err
 	}
 
+	if in.template.IsAddon && gstr.InArray(in.options.AutoOps, "runDao") {
+		if err = in.generateAddonDAO(ctx, gendao.GenerateOne); err != nil {
+			return nil, err
+		}
+	}
+
 	if err = l.generateApiContent(ctx, in); err != nil {
 		return nil, err
 	}
@@ -584,7 +595,12 @@ func (l *gCurd) DoPreview(ctx context.Context, in *CurdPreviewInput) (res *sysin
 		return nil, err
 	}
 
-	if err = l.generateSqlContent(ctx, in); err != nil {
+	if in.template.IsAddon {
+		err = in.generateAddonMenu()
+	} else {
+		err = l.generateSqlContent(ctx, in)
+	}
+	if err != nil {
 		return nil, err
 	}
 

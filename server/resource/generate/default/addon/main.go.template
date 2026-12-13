@@ -9,11 +9,8 @@ import (
 	_ "embed"
 
 	"github.com/gogf/gf/v2/net/ghttp"
-	_ "hotgo/addons/@{.name}/crons"
-	"hotgo/addons/@{.name}/global"
 	_ "hotgo/addons/@{.name}/logic"
-	_ "hotgo/addons/@{.name}/queues"
-	"hotgo/addons/@{.name}/router"
+	"hotgo/addons/@{.name}/router/genrouter"
 	"hotgo/internal/library/addons"
 	"hotgo/internal/service"
 )
@@ -25,7 +22,7 @@ type module struct{ *addons.Base }
 
 func init() {
 	addons.RegisterModule(&module{addons.NewBase("@{.name}", metadata, addons.Routes{
-		Init: global.Init, Middleware: func(r *ghttp.Request) { service.Middleware().Addon(r) },
-		Bind: []addons.Route{router.Admin, router.Api, router.Home, router.WebSocket},
+		Middleware: func(r *ghttp.Request) { service.Middleware().Addon(r) },
+		Bind:       []addons.Route{genrouter.Register},
 	})})
 }

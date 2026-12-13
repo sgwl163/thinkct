@@ -13,7 +13,6 @@ import (
 	"hotgo/internal/model/input/sysin"
 	"hotgo/utility/tree"
 	"io"
-	"os"
 
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/database/gredis"
@@ -24,13 +23,8 @@ import (
 type (
 	ISysAddons interface {
 		ActionPermissions(ctx context.Context) []string
-		MaintenanceEnabled(ctx context.Context) bool
-		Inventory(ctx context.Context, in *sysin.AddonsInventoryInp) (*sysin.AddonsInventoryModel, error)
-		SubmitJob(ctx context.Context, in *sysin.AddonsSubmitJobInp) (*sysin.AddonsJobModel, error)
-		JobStatus(ctx context.Context, in *sysin.AddonsJobStatusInp) (*sysin.AddonsJobModel, error)
-		UploadZip(ctx context.Context, zip io.Reader, size int64) (*sysin.AddonsJobModel, error)
-		ConfirmJob(ctx context.Context, in *sysin.AddonsJobStatusInp) (*sysin.AddonsJobModel, error)
-		DownloadZip(ctx context.Context, in *sysin.AddonsJobStatusInp) (*os.File, error)
+		PackSource(ctx context.Context, name string) ([]byte, error)
+		UploadZip(ctx context.Context, zip io.ReaderAt, size int64) (*sysin.AddonsUploadModel, error)
 		// List 获取列表
 		List(ctx context.Context, in *sysin.AddonsListInp) (list []*sysin.AddonsListModel, totalCount int, err error)
 		// Build 提交生成
@@ -41,8 +35,13 @@ type (
 		Upgrade(ctx context.Context, in *sysin.AddonsUpgradeInp) (err error)
 		// UnInstall 仅停用插件，保留数据
 		UnInstall(ctx context.Context, in *sysin.AddonsUnInstallInp) (err error)
+		Purge(ctx context.Context, in *sysin.AddonsRemovalInp) (*sysin.AddonsRemovalModel, error)
+		Delete(ctx context.Context, in *sysin.AddonsRemovalInp) (*sysin.AddonsRemovalModel, error)
 	}
 	ISysAddonsConfig interface {
+		GetSettings(ctx context.Context, name string) (map[string]any, error)
+		Settings(ctx context.Context, in *sysin.AddonsSettingsInp) (*sysin.AddonsSettingsModel, error)
+		SaveSettings(ctx context.Context, in *sysin.AddonsSaveSettingsInp) error
 		// GetConfigByGroup 获取指定分组的配置
 		GetConfigByGroup(ctx context.Context, in *sysin.GetAddonsConfigInp) (res *sysin.GetAddonsConfigModel, err error)
 		// ConversionType 转换类型

@@ -1,13 +1,27 @@
 import { cloneDeep } from 'lodash-es';
-import { h, ref } from 'vue';
+import { computed, h, ref } from 'vue';
 import { fallbackSrc } from '@/utils/hotgo';
 import { isUrl } from '@/utils/is';
-import { NIcon, NIconWrapper, NImage, NTag } from 'naive-ui';
+import { NIcon, NIconWrapper, NImage, NText } from 'naive-ui';
 import { getIconComponent } from '@/utils/icons';
 import { FormSchema } from '@/components/Form';
 import { useDictStore } from '@/store/modules/dict';
 
 const dict = useDictStore();
+
+// 后端的“已安装”表示插件处于启用状态，筛选仍使用原字典值。
+const regularStatuses = [2, 1, 3, 4];
+function statusLabel(status: number) {
+  return status === 1 ? '已启用' : dict.getLabel('addonsInstallStatus', status);
+}
+
+const statusOptions = computed(() => {
+  const options = dict.getOptionUnRef('addonsInstallStatus');
+  return regularStatuses.flatMap((status) => {
+    const option = options.find((item) => Number(item.value) === status);
+    return option ? [{ ...option, label: statusLabel(status) }] : [];
+  });
+});
 
 export const genInfoObj = {
   label: '',
@@ -31,107 +45,59 @@ export const columns = [
   {
     title: '图标',
     key: 'logo',
-    width: 80,
+    width: 68,
     render(row) {
       if (isUrl(row.logo)) {
-        return h(NImage, {
-          width: 48,
-          height: 48,
-          src: row.logo,
-          fallbackSrc: fallbackSrc(),
-          style: {
-            width: '48px',
-            height: '48px',
-            'max-width': '100%',
-            'max-height': '100%',
-          },
-        });
-      } else {
-        return h(
-          NIconWrapper,
-          {
-            size: 48,
-            borderRadius: 8,
-          },
-          {
-            default: () =>
-              h(
-                NIcon,
-                {
-                  size: 36,
-                  style: {
-                    marginTop: '-8px',
-                  },
-                },
-                {
-                  default: () => h(getIconComponent(row.logo)),
-                }
-              ),
-          }
-        );
+        return h(NImage, { width: 36, height: 36, src: row.logo, fallbackSrc: fallbackSrc() });
       }
-    },
-  },
-  {
-    title: '模块名称',
-    key: 'name',
-    width: 120,
-    render(row) {
-      return h('div', {
-        innerHTML:
-          '<div >' + row.label + '<br><span style="opacity: 0.8;">' + row.name + '</span></div>',
-      });
-    },
-  },
-  {
-    title: '作者',
-    key: 'author',
-    width: 100,
-  },
-  {
-    title: '分组',
-    key: 'groupName',
-    render(row) {
       return h(
-        NTag,
+        NIconWrapper,
+        { size: 36, borderRadius: 8 },
         {
-          style: {
-            marginRight: '6px',
-          },
-          type: 'info',
-          bordered: false,
-        },
-        {
-          default: () => row.groupName,
+          default: () => h(NIcon, { size: 24, component: getIconComponent(row.logo) }),
         }
       );
     },
-    width: 120,
   },
   {
-    title: '简介',
-    key: 'brief',
+    title: '插件名称',
+    key: 'name',
+    minWidth: 170,
     render(row) {
-      return row.brief;
-    },
-    width: 180,
-  },
-  {
-    title: '详细描述',
-    key: 'description',
-    width: 300,
-    render(row) {
-      return h('p', { id: 'app' }, [
-        h('div', {
-          innerHTML: '<div style="white-space: pre-wrap">' + row.description + '</div>',
-        }),
+      return h('div', [
+        h('div', row.label || row.name),
+        h(NText, { depth: 3 }, { default: () => row.name }),
       ]);
     },
   },
   {
     title: '版本',
     key: 'version',
-    width: 100,
+    width: 160,
+    render(row) {
+      if (
+        ![1, 3, 9].includes(row.installStatus) ||
+        !row.installVersion ||
+        row.installVersion === row.version
+      ) {
+        return row.version;
+      }
+      return h('div', [
+        h('div', `当前 ${row.version}`),
+        h(NText, { type: 'warning' }, { default: () => `已装 ${row.installVersion}` }),
+      ]);
+    },
+  },
+  {
+    title: '插件状态',
+    key: 'installStatus',
+    width: 130,
+    render(row) {
+      if (row.pendingBuild) return h(NText, { type: 'warning' }, { default: () => '待编译' });
+      const label = statusLabel(row.installStatus);
+      if (regularStatuses.includes(row.installStatus)) return label;
+      return h(NText, { type: 'warning' }, { default: () => label || '状态异常' });
+    },
   },
 ];
 
@@ -139,12 +105,9 @@ export const schemas = ref<FormSchema[]>([
   {
     field: 'name',
     component: 'NInput',
-    label: '模块名称',
+    label: '插件名称',
     componentProps: {
-      placeholder: '请输入模块名称或标签',
-      onInput: (e: any) => {
-        console.log(e);
-      },
+      placeholder: '请输入插件名称或包名',
     },
     rules: [{ trigger: ['blur'] }],
   },
@@ -155,21 +118,15 @@ export const schemas = ref<FormSchema[]>([
     componentProps: {
       placeholder: '请选择分组',
       options: dict.getOption('addonsGroupOptions'),
-      onUpdateValue: (e: any) => {
-        console.log(e);
-      },
     },
   },
   {
     field: 'status',
     component: 'NSelect',
-    label: '安装状态',
+    label: '插件状态',
     componentProps: {
       placeholder: '请选择状态',
-      options: dict.getOption('addonsInstallStatus'),
-      onUpdateValue: (e: any) => {
-        console.log(e);
-      },
+      options: statusOptions,
     },
   },
 ]);

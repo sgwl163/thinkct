@@ -8,7 +8,23 @@ package sysin
 
 import (
 	"github.com/gogf/gf/v2/frame/g"
+	"hotgo/utility/addonsettings"
 )
+
+type AddonsSettingsInp struct {
+	Name string `json:"name" v:"required#插件名称不能为空"`
+}
+
+type AddonsSaveSettingsInp struct {
+	AddonsSettingsInp
+	Values map[string]any `json:"values" v:"required#插件配置不能为空"`
+}
+
+type AddonsSettingsModel struct {
+	Name   string               `json:"name"`
+	Fields addonsettings.Fields `json:"fields"`
+	Values map[string]any       `json:"values"`
+}
 
 // UpdateAddonsConfigInp 更新指定插件的配置
 type UpdateAddonsConfigInp struct {

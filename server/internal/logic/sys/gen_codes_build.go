@@ -18,6 +18,7 @@ import (
 
 	"hotgo/internal/consts"
 	"hotgo/internal/dao"
+	"hotgo/internal/library/addons"
 	"hotgo/internal/library/hggen"
 	"hotgo/internal/library/hggen/views"
 	"hotgo/internal/model"
@@ -41,6 +42,9 @@ func lockGenerationRecord(id int64) (*flock.Flock, error) {
 		return nil, gerror.Wrap(err, "获取生成配置锁失败")
 	}
 	if !locked {
+		if id == 0 {
+			return nil, gerror.New("插件或代码生成正在操作，请稍后重试")
+		}
 		return nil, gerror.New("生成配置正在使用，请稍后重试")
 	}
 	return lock, nil
@@ -159,7 +163,7 @@ func (s *sSysGenCodes) executeBuild(ctx context.Context, in *sysin.GenCodesBuild
 	}
 	autoOps := in.Options.Get("autoOps").Strings()
 	before := func(ctx context.Context) error {
-		if gstr.InArray(autoOps, "runDao") {
+		if !template.IsAddon && gstr.InArray(autoOps, "runDao") {
 			return runBuildStage(ctx, in.Id, "生成 DAO", hggen.Dao)
 		}
 		return nil
@@ -324,10 +328,14 @@ func (s *sSysGenCodes) inspectLockedBuild(ctx context.Context, row *sysin.GenCod
 	if files.Manifest {
 		row.BuildFiles = files.Owned + len(files.ModifiedFiles) + files.Protected
 		row.ModifiedFiles = files.ModifiedFiles
-		menus, menuErr := dbutil.InspectBuildMenus(ctx, g.DB(), row.Id)
-		if menuErr != nil {
-			row.CleanupMessage = fmt.Sprintf("菜单归属核对未通过：%v", menuErr)
-			return nil
+		menus := 0
+		if row.AddonName == "" || files.HasMenuSQL {
+			var menuErr error
+			menus, menuErr = dbutil.InspectBuildMenus(ctx, g.DB(), row.Id)
+			if menuErr != nil {
+				row.CleanupMessage = fmt.Sprintf("菜单归属核对未通过：%v", menuErr)
+				return nil
+			}
 		}
 		if len(files.ModifiedFiles) > 0 {
 			row.CanConfirmCleanBuild = true
@@ -417,7 +425,17 @@ func loadGenerationTemplate(ctx context.Context, record *entity.SysGenCodes) (*m
 	if record.Options != nil && record.Options.Contains("generationTemplate") {
 		return nil, nil, gerror.New("新建配置请使用模板选项，不要指定历史模板标识")
 	}
-	return resolveGeneration(ctx, record, nil)
+	config, template, err := resolveGeneration(ctx, record, nil)
+	if err != nil || template == nil || !template.IsAddon {
+		return config, template, err
+	}
+	// 新配置只绑定当前已注册的插件，历史记录仍按保存的模板身份解析。
+	for _, addon := range addons.GetSkeletons() {
+		if addon.Name == record.AddonName {
+			return config, template, nil
+		}
+	}
+	return nil, nil, gerror.New("请选择已注册的插件")
 }
 
 func resolveGeneration(ctx context.Context, record *entity.SysGenCodes, info *sysin.GenCodesBuildInfo) (*model.GenerateConfig, *model.GenerateAppCrudTemplate, error) {

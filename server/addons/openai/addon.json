@@ -1,0 +1,25 @@
+{
+  "label": "AI助手",
+  "name": "openai",
+  "brief": "AI助手",
+  "description": "OpenAI AI助手功能",
+  "author": "HotGo",
+  "version": "v1.0.0",
+  "group": 1,
+  "format": 1,
+  "namespace": "hg_openai_",
+  "tables": [
+    "hg_openai_api_group",
+    "hg_openai_api_model",
+    "hg_openai_app",
+    "hg_openai_app_category",
+    "hg_openai_chat_folder",
+    "hg_openai_chat_message",
+    "hg_openai_chat_session",
+    "hg_openai_draw_task",
+    "hg_openai_music_task",
+    "hg_openai_video_task"
+  ],
+  "shared": [],
+  "blocked": "宿主仍依赖模型分组，禁止导出敏感数据"
+}

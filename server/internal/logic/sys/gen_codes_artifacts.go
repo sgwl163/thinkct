@@ -39,7 +39,7 @@ type buildArtifactManifest struct {
 	present bool
 }
 type buildArtifactInspection struct {
-	Manifest                  bool
+	Manifest, HasMenuSQL      bool
 	Owned, Missing, Protected int
 	ModifiedFiles             []sysin.GenCodesModifiedFile
 	LogicScopes               []string
@@ -440,6 +440,9 @@ func inspectBuildArtifacts(id int64) (buildArtifactInspection, error) {
 func (m *buildArtifactManifest) inspect() (buildArtifactInspection, error) {
 	r := buildArtifactInspection{Manifest: m.present, ModifiedFiles: []sysin.GenCodesModifiedFile{}}
 	for k, a := range m.Files {
+		if strings.HasSuffix(k, "_menu.sql") {
+			r.HasMenuSQL = true
+		}
 		if err := m.checkRecordedDirs(k); err != nil {
 			return r, err
 		}

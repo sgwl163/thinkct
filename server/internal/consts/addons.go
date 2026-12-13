@@ -56,16 +56,28 @@ var AddonsGroupIconMap = map[int]string{
 }
 
 const (
-	AddonsInstallStatusOk = 1 // 已安装
-	AddonsInstallStatusNo = 2 // 未安装
-	AddonsInstallStatusUn = 3 // 已卸载
+	AddonsInstallStatusOk            = 1 // 已安装
+	AddonsInstallStatusNo            = 2 // 未安装
+	AddonsInstallStatusUn            = 3 // 已停用
+	AddonsInstallStatusPurged        = 4 // 已卸载
+	AddonsInstallStatusPartial       = 5 // 安装未完成
+	AddonsInstallStatusPurgePartial  = 6 // 卸载未完成
+	AddonsInstallStatusDeletePartial = 7 // 删除未完成
+	AddonsInstallStatusDeleted       = 8 // 已删除，待重新构建
+	AddonsInstallStatusUpgrading     = 9 // 升级未完成
 )
 
 // AddonsInstallStatusOptions 插件安装状态
 var AddonsInstallStatusOptions = []*model.Option{
 	dict.GenInfoOption(AddonsInstallStatusOk, "已安装"),
 	dict.GenInfoOption(AddonsInstallStatusNo, "未安装"),
-	dict.GenInfoOption(AddonsInstallStatusUn, "已卸载"),
+	dict.GenInfoOption(AddonsInstallStatusUn, "已停用"),
+	dict.GenInfoOption(AddonsInstallStatusPurged, "已卸载"),
+	dict.GenInfoOption(AddonsInstallStatusPartial, "安装未完成"),
+	dict.GenErrorOption(AddonsInstallStatusPurgePartial, "卸载未完成"),
+	dict.GenErrorOption(AddonsInstallStatusDeletePartial, "删除未完成"),
+	dict.GenWarningOption(AddonsInstallStatusUpgrading, "升级未完成"),
+	dict.GenWarningOption(AddonsInstallStatusDeleted, "已删除，待重新构建"),
 }
 
 const (
