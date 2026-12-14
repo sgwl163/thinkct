@@ -21,12 +21,20 @@ func syncDeclaredAddonMenus(ctx context.Context, name string, declaration addons
 		return gerror.Wrap(err, "读取历史插件菜单失败")
 	}
 
+	generatedAddon, ordinaryGenerated, err := addonGenerationOwners(ctx, menus)
+	if err != nil {
+		return err
+	}
+	var generationRecords []*entity.SysGenCodes
+	if err := dao.SysGenCodes.Ctx(ctx).Where(dao.SysGenCodes.Columns().AddonName, name).Scan(&generationRecords); err != nil {
+		return gerror.Wrap(err, "读取插件生成配置失败")
+	}
 	// Resolve every legacy/canonical match before writing so ambiguous ownership
 	// rolls back the install/update rather than partially migrating permissions.
 	matches := make(map[string]*entity.AdminMenu, len(modules))
 	claimed := make(map[int64]string, len(modules))
 	for _, spec := range modules {
-		page, err := findDeclaredMenuPage(name, declaration, spec, menus)
+		page, err := findDeclaredMenuPage(name, declaration, spec, menus, generatedAddon, ordinaryGenerated)
 		if err != nil {
 			return err
 		}
@@ -71,6 +79,9 @@ func syncDeclaredAddonMenus(ctx context.Context, name string, declaration addons
 	for i, spec := range modules {
 		item := plan.Pages[i]
 		page := matches[spec.Name]
+		if _, err := uniqueAddonGenerationID(name, spec.Name, generationRecords); err != nil {
+			return err
+		}
 		if page == nil {
 			page = item.Page
 			// 普通安装沿用数据库默认排序。

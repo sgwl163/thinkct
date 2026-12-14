@@ -28,7 +28,7 @@ export function EditMenu(params?) {
   });
 }
 
-export function DeleteMenu(params?) {
+export function DeleteMenu(params?: { id: number | number[]; [key: string]: any }) {
   return http.request({
     url: '/menu/delete',
     method: 'POST',

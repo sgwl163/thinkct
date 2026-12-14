@@ -71,7 +71,8 @@ func inspectSources(name string) (sourceHashes, bool, error) {
 	}
 	h := sourceHashes{}
 	if record == nil {
-		// Older builds have no trusted inventory. Require byte-for-byte reproducibility.
+		// Legacy builds have no trusted inventory. Accept only a complete exact match
+		// against a known template generation; never derive trust from disk contents.
 		data, err := readSource(roots[0] + "/addon.json")
 		if err != nil {
 			return nil, false, err
@@ -85,22 +86,40 @@ func inspectSources(name string) (sourceHashes, bool, error) {
 		}
 		_, pubErr := sourceStat(roots[4] + "/public/default")
 		_, viewErr := sourceStat(roots[4] + "/template/home/index.html")
-		outputs, err := renderSources(m.Skeleton, "resource/generate/default/addon", pubErr == nil, viewErr == nil)
-		if err != nil {
-			return nil, false, err
+		var matchErrors []string
+		for _, templateDir := range []string{"resource/generate/default/addon", "resource/generate/legacy/addon-v1"} {
+			outputs, renderErr := renderSources(m.Skeleton, templateDir, pubErr == nil, viewErr == nil)
+			if renderErr != nil {
+				matchErrors = append(matchErrors, renderErr.Error())
+				continue
+			}
+			candidate := sourceHashes{}
+			for path, contents := range outputs {
+				candidate[path] = sourceHash(contents)
+			}
+			if verifyErr := validateSourceTree(name, roots, candidate, false); verifyErr == nil {
+				return candidate, false, nil
+			} else {
+				matchErrors = append(matchErrors, verifyErr.Error())
+			}
 		}
-		for path, data := range outputs {
-			h[path] = sourceHash(data)
-		}
+		return nil, false, fmt.Errorf("legacy addon sources do not match a known template version: %s", strings.Join(matchErrors, "; "))
 	} else if json.Unmarshal(record, &h) != nil || string(record) != string(h.bytes()) {
 		return nil, false, fmt.Errorf("invalid source record")
 	}
+	if err := validateSourceTree(name, roots, h, resume); err != nil {
+		return nil, false, err
+	}
+	return h, resume, nil
+}
+
+func validateSourceTree(name string, roots []string, h sourceHashes, resume bool) error {
 	if h[roots[0]+"/addon.json"] == "" || h[roots[1]] != sourceHash([]byte(strings.ReplaceAll(importModules, "@{.name}", name))) {
-		return nil, false, fmt.Errorf("missing addon identity or nonstandard module import")
+		return fmt.Errorf("missing addon identity or nonstandard module import")
 	}
 	dirs, err := h.directories(roots)
 	if err != nil {
-		return nil, false, err
+		return err
 	}
 	seen := 0
 	for _, root := range roots {
@@ -109,10 +128,10 @@ func inspectSources(name string) (sourceHashes, bool, error) {
 			continue
 		}
 		if err != nil {
-			return nil, false, err
+			return err
 		}
 		if info.IsDir() != (root != roots[1]) {
-			return nil, false, fmt.Errorf("unexpected source type %s", root)
+			return fmt.Errorf("unexpected source type %s", root)
 		}
 		err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
@@ -136,16 +155,13 @@ func inspectSources(name string) (sourceHashes, bool, error) {
 			return nil
 		})
 		if err != nil {
-			return nil, false, err
+			return err
 		}
 	}
 	if !resume && seen != len(h) {
-		return nil, false, fmt.Errorf("missing generated sources for %s", name)
+		return fmt.Errorf("missing generated sources for %s", name)
 	}
-	if err := checkSourceReferences(name, roots); err != nil {
-		return nil, false, err
-	}
-	return h, resume, nil
+	return checkSourceReferences(name, roots)
 }
 
 func checkSource(path, hash string) error {

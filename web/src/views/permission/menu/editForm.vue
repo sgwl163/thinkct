@@ -165,14 +165,21 @@
         </n-gi>
         <n-gi>
           <n-form-item label="菜单状态" path="status">
-            <n-radio-group v-model:value="formParams.status" name="status">
-              <n-radio-button
-                v-for="status in dict.getOptionUnRef('sys_normal_disable')"
-                :key="status.value"
-                :value="status.value"
-                :label="status.label"
-              />
-            </n-radio-group>
+            <n-space align="center">
+              <n-tag v-if="formParams.addonDisabled" type="warning">插件已停用</n-tag>
+              <n-radio-group
+                :value="formParams.addonDisabled ? 2 : formParams.status"
+                name="status"
+                :disabled="formParams.addonDisabled"
+              >
+                <n-radio-button
+                  v-for="status in dict.getOptionUnRef('sys_normal_disable')"
+                  :key="status.value"
+                  :value="status.value"
+                  :label="status.label"
+                />
+              </n-radio-group>
+            </n-space>
           </n-form-item>
         </n-gi>
       </n-grid>
@@ -346,12 +353,14 @@
       content: `您确定要删除 ` + formParams.value.title + ` 菜单吗?`,
       positiveText: '确定',
       negativeText: '取消',
-      onPositiveClick: () => {
-        DeleteMenu(formParams.value).then((_res) => {
+      onPositiveClick: async () => {
+        try {
+          await DeleteMenu(formParams.value);
           message.success('操作成功');
           formParams.value = newState(null);
+        } finally {
           emit('reloadTable');
-        });
+        }
       },
     });
   }

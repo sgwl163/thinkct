@@ -7,10 +7,12 @@ package adminin
 
 import (
 	"context"
-	"github.com/gogf/gf/v2/errors/gerror"
+
 	"hotgo/internal/model"
 	"hotgo/internal/model/entity"
 	"hotgo/internal/model/input/form"
+
+	"github.com/gogf/gf/v2/errors/gerror"
 )
 
 // MenuEditInp 修改/新增菜单
@@ -38,10 +40,13 @@ type MenuEditModel struct{}
 
 // MenuDeleteInp 删除菜单
 type MenuDeleteInp struct {
-	Id interface{} `json:"id" v:"required#菜单ID不能为空" dc:"菜单ID"`
+	Id interface{} `json:"id" v:"required#菜单ID不能为空" dc:"菜单ID或菜单ID数组"`
 }
 
 func (in *MenuDeleteInp) Filter(ctx context.Context) (err error) {
+	if in.Id == nil {
+		return gerror.New("菜单ID不能为空")
+	}
 	return
 }
 
@@ -72,9 +77,10 @@ type MenuSearchListModel []*model.TreeMenu
 // MenuTree 树
 type MenuTree struct {
 	entity.AdminMenu
-	Key      int64       `json:"key" `
-	Label    string      `json:"label"     dc:"标签"`
-	Children []*MenuTree `json:"children"`
+	Key           int64       `json:"key" `
+	Label         string      `json:"label"     dc:"标签"`
+	AddonDisabled bool        `json:"addonDisabled,omitempty" dc:"插件停用导致的有效停用状态"`
+	Children      []*MenuTree `json:"children"`
 }
 
 type MenuListModel struct {

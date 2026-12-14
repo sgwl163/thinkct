@@ -39,6 +39,14 @@
                 </template>
                 添加子菜单
               </n-button>
+              <n-button
+                type="error"
+                icon-placement="left"
+                :disabled="checkedKeys.length === 0"
+                @click="handleBatchDelete"
+              >
+                批量删除{{ checkedKeys.length ? `（${checkedKeys.length}）` : '' }}
+              </n-button>
               <n-button type="primary" icon-placement="left" @click="packHandle">
                 全部{{ expandedKeys.length ? '收起' : '展开' }}
                 <template #icon>
@@ -68,15 +76,16 @@
               <template v-else>
                 <n-tree
                   block-line
-                  cascade
                   checkable
                   :virtual-scroll="true"
                   :pattern="pattern"
                   :filter="filterTreeNode"
                   :data="treeOption"
                   :expandedKeys="expandedKeys"
+                  :checked-keys="checkedKeys"
                   style="max-height: 650px; overflow: hidden"
                   @update:selected-keys="selectedTree"
+                  @update:checked-keys="onCheckedKeys"
                   @update:expanded-keys="onExpandedKeys"
                 />
               </template>
@@ -115,15 +124,19 @@
 </template>
 <script lang="ts" setup>
   import { computed, onMounted, ref, unref } from 'vue';
+  import { useDialog, useMessage } from 'naive-ui';
   import { AlignLeftOutlined, FormOutlined, PlusOutlined, SearchOutlined } from '@vicons/antd';
-  import { getMenuList } from '@/api/system/menu';
+  import { DeleteMenu, getMenuList } from '@/api/system/menu';
   import { newState, State, loadOptions } from '@/views/permission/menu/model';
   import EditForm from '@/views/permission/menu/editForm.vue';
   import AddModal from '@/views/permission/menu/addModal.vue';
 
   const addModalRef = ref();
+  const dialog = useDialog();
+  const message = useMessage();
   const loading = ref(false);
   const treeOption = ref([]);
+  const checkedKeys = ref<number[]>([]);
   const pattern = ref('');
   const expandedKeys = ref([]);
   const formParams = ref<State>(newState(null));
@@ -144,6 +157,66 @@
     state.pid = formParams.value.id;
     state.type = formParams.value.type;
     addModalRef.value.openModal(state);
+  }
+
+  function onCheckedKeys(
+    keys: number[],
+    _options: any[],
+    meta: { node: any; action: 'check' | 'uncheck' }
+  ) {
+    const checked = new Set(keys.map(Number));
+    const nodeId = Number(meta.node.key ?? meta.node.id);
+    const shouldCheck = meta.action === 'check';
+    if (shouldCheck) checked.add(nodeId);
+    else checked.delete(nodeId);
+
+    const visitDescendants = (node: any) => {
+      for (const child of node.children ?? []) {
+        const id = Number(child.key ?? child.id);
+        if (shouldCheck) checked.add(id);
+        else checked.delete(id);
+        visitDescendants(child);
+      }
+    };
+    visitDescendants(meta.node);
+
+    const normalizeParents = (nodes: any[]): void => {
+      for (const node of nodes) {
+        const children = node.children ?? [];
+        normalizeParents(children);
+        if (children.length > 0) {
+          const id = Number(node.key ?? node.id);
+          if (children.every((child: any) => checked.has(Number(child.key ?? child.id)))) {
+            checked.add(id);
+          } else {
+            checked.delete(id);
+          }
+        }
+      }
+    };
+    normalizeParents(treeOption.value);
+    checkedKeys.value = [...checked];
+  }
+
+  function handleBatchDelete() {
+    const ids = [...checkedKeys.value];
+    if (ids.length === 0) return;
+
+    dialog.warning({
+      title: '确认批量删除',
+      content: `确定删除已勾选的 ${ids.length} 个菜单吗？已勾选项会全部删除，包括当前筛选条件下隐藏的菜单；如存在未勾选子菜单，服务端会拒绝整批操作。`,
+      positiveText: '删除',
+      negativeText: '取消',
+      onPositiveClick: async () => {
+        try {
+          await DeleteMenu({ id: ids });
+          message.success('删除成功');
+        } finally {
+          checkedKeys.value = checkedKeys.value.filter((key) => !ids.includes(key));
+          await loadTreeOption();
+        }
+      },
+    });
   }
 
   function selectedTree(keys: number[], option: any[]) {
@@ -195,10 +268,18 @@
 
     getMenuList()
       .then((res) => {
-        if (res.list && res.list.length > 0) {
-          treeOption.value = res.list;
-        } else {
-          treeOption.value = [];
+        treeOption.value = res.list && res.list.length > 0 ? res.list : [];
+        const existingIds = new Set<number>();
+        const collectIds = (nodes: any[]) => {
+          for (const node of nodes) {
+            existingIds.add(Number(node.id ?? node.key));
+            if (node.children?.length) collectIds(node.children);
+          }
+        };
+        collectIds(treeOption.value);
+        checkedKeys.value = checkedKeys.value.filter((key) => existingIds.has(Number(key)));
+        if (formParams.value.id > 0 && !existingIds.has(formParams.value.id)) {
+          formParams.value = newState(null);
         }
       })
       .finally(() => {

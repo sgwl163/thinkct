@@ -269,27 +269,41 @@ func syncAddonMenus(ctx context.Context, skeleton *addons.Skeleton) error {
 	}
 	for _, page := range pages {
 		var menu *entity.AdminMenu
-		for _, existing := range menus {
-			if existing.Type == 2 && existing.Component == page.component {
-				menu = existing
-				break
+		var generation *entity.SysGenCodes
+		matches := make([]*entity.SysGenCodes, 0, 1)
+		if !page.config {
+			for _, record := range records {
+				if gstr.LcFirst(record.VarName) == page.module && (record.GenType == consts.GenCodesTypeCurd || record.GenType == consts.GenCodesTypeTree) {
+					matches = append(matches, record)
+				}
 			}
+			if len(matches) == 1 {
+				generation = matches[0]
+			} else if len(matches) > 1 {
+				return gerror.Newf("插件 %s 的模块 %s 匹配到多个生成配置，请先核对", skeleton.Name, page.module)
+			}
+		}
+		for _, existing := range menus {
+			if existing.Type != 2 || existing.Component != page.component {
+				continue
+			}
+			if menu != nil {
+				return gerror.Newf("插件 %s 的页面 %s 匹配到多个菜单，请先核对菜单归属", skeleton.Name, page.module)
+			}
+			menu = existing
+		}
+		if menu != nil && generation != nil && menu.GenCodesId != 0 && menu.GenCodesId != generation.Id {
+			return gerror.Newf("插件 %s 的页面 %s 已关联其他生成配置，请先核对菜单归属", skeleton.Name, page.module)
 		}
 		if menu == nil {
 			menu = &entity.AdminMenu{Pid: root.Id, Name: addonMenuName(skeleton.Name) + "_" + page.module, Title: skeleton.Label + "-" + page.module, Path: page.module, Type: 2, Component: page.component, Sort: 99, Status: consts.StatusEnabled}
 			if page.config {
 				menu.Title = skeleton.Label + "配置"
 				menu.Permissions = "/" + skeleton.Name + "/config/get"
-			} else {
-				for _, record := range records {
-					if gstr.LcFirst(record.VarName) == page.module && (record.GenType == consts.GenCodesTypeCurd || record.GenType == consts.GenCodesTypeTree) {
-						// 与生成器使用相同的根菜单编码，后续删除生成代码能清理对应页面。
-						menu.Name = gstr.LcFirst(record.VarName)
-						menu.Title = record.TableComment
-						menu.Permissions = "/" + skeleton.Name + "/" + page.module + "/list"
-						break
-					}
-				}
+			} else if generation != nil {
+				menu.Name = gstr.LcFirst(generation.VarName)
+				menu.Title = generation.TableComment
+				menu.Permissions = "/" + skeleton.Name + "/" + page.module + "/list"
 			}
 			if err = insertAddonMenu(ctx, menu, menus); err != nil {
 				return err

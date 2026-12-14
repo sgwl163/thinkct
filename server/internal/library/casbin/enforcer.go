@@ -8,15 +8,17 @@ package casbin
 import (
 	"context"
 	"fmt"
-	"hotgo/internal/consts"
-	"hotgo/internal/dao"
 	"net/http"
 	"strings"
+
+	"hotgo/internal/consts"
+	"hotgo/internal/dao"
 
 	"github.com/casbin/casbin/v2"
 	"github.com/casbin/casbin/v2/model"
 	_ "github.com/gogf/gf/contrib/drivers/mysql/v2"
 	"github.com/gogf/gf/v2/container/gvar"
+	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
 	"github.com/gogf/gf/v2/os/gfile"
 	"github.com/gogf/gf/v2/os/gres"
@@ -68,7 +70,9 @@ func InitEnforcer(ctx context.Context) {
 	if err != nil {
 		g.Log().Panicf(ctx, "casbin NewEnforcer err：%v", err)
 	}
-	loadPermissions(ctx)
+	if err = loadPermissions(ctx); err != nil {
+		g.Log().Errorf(ctx, "初始化权限策略失败: %v", err)
+	}
 }
 
 // GetDbLink 获取数据库链接
@@ -91,7 +95,7 @@ func getDbLink(ctx context.Context) *gvar.Var {
 
 }
 
-func loadPermissions(ctx context.Context) {
+func loadPermissions(ctx context.Context) error {
 	type Policy struct {
 		Key         string `json:"key"`
 		Permissions string `json:"permissions"`
@@ -115,8 +119,7 @@ func loadPermissions(ctx context.Context) {
 		WhereNot(q("r", dao.AdminRole.Columns().Key), consts.SuperRoleKey).
 		Scan(&polices)
 	if err != nil {
-		g.Log().Fatalf(ctx, "loadPermissions Scan err:%v", err)
-		return
+		return gerror.Wrap(err, "加载权限策略失败")
 	}
 
 	for _, policy := range polices {
@@ -131,9 +134,9 @@ func loadPermissions(ctx context.Context) {
 	}
 
 	if _, err = Enforcer.AddPolicies(rules); err != nil {
-		g.Log().Fatalf(ctx, "loadPermissions AddPolicies err:%v", err)
-		return
+		return gerror.Wrap(err, "更新权限策略失败")
 	}
+	return nil
 }
 
 func Clear(ctx context.Context) (err error) {
@@ -159,6 +162,5 @@ func Refresh(ctx context.Context) (err error) {
 	if err = Clear(ctx); err != nil {
 		return err
 	}
-	loadPermissions(ctx)
-	return
+	return loadPermissions(ctx)
 }

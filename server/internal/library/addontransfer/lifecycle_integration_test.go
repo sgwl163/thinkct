@@ -233,13 +233,13 @@ func TestAddonLifecycle(t *testing.T) {
 		must(t, tx.Commit())
 		run("UPDATE hg_sys_addons_install SET status=3 WHERE name='demotest'")
 		run("INSERT INTO hg_sys_addons_config(addon_name) VALUES('demotest'),('host')")
-		for _, files := range []bool{false, true} {
+		for _, files := range []bool{true} {
 			preview, e := addontransfer.Remove(ctx, dst, name, "", files)
 			must(t, e)
 			if files {
 				run("ALTER TABLE hg_sys_addons_install ADD CONSTRAINT no_delete CHECK (status<>8)")
 				if _, e = addontransfer.Remove(ctx, dst, name, preview.Digest, true); e == nil {
-					t.Fatal("expected partial delete")
+					t.Fatal("expected partial uninstall")
 				}
 				check("SELECT status FROM hg_sys_addons_install WHERE name='demotest'", 7)
 				run("ALTER TABLE hg_sys_addons_install DROP CHECK no_delete")

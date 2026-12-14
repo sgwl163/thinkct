@@ -53,9 +53,15 @@ func (s *sSysAddons) UploadZip(ctx context.Context, src io.ReaderAt, size int64)
 }
 
 func compiledSource(m addons.Manifest) (*sysin.AddonsUploadModel, error) {
+	if !m.Independent(m.Name) {
+		return nil, errors.New("源码包含宿主或共享依赖，不能作为独立插件导入")
+	}
 	compiled, ok := addons.Inventory(m.Name)
 	if !ok || compiled.Version != m.Version {
 		return nil, errors.New("当前服务未编译此版本，未覆盖已有源码，请手动合入并重新构建发布")
+	}
+	if !compiled.Independent(m.Name) {
+		return nil, errors.New("当前插件依赖宿主或共享资源，不能作为独立插件导入")
 	}
 	scope := compiled.SourceScope(m.Name)
 	if scope == "" {

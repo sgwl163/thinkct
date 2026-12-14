@@ -12,7 +12,7 @@ import (
 )
 
 func (s *sSysAddons) Purge(ctx context.Context, in *sysin.AddonsRemovalInp) (*sysin.AddonsRemovalModel, error) {
-	return removeAddon(ctx, in, false)
+	return removeAddon(ctx, in, true)
 }
 func (s *sSysAddons) Delete(ctx context.Context, in *sysin.AddonsRemovalInp) (*sysin.AddonsRemovalModel, error) {
 	return removeAddon(ctx, in, true)
@@ -38,14 +38,11 @@ func removeAddon(ctx context.Context, in *sysin.AddonsRemovalInp, files bool) (*
 	if err != nil {
 		return nil, err
 	}
-	if in.Confirmed && !files {
+	if in.Confirmed {
 		if err = casbin.Refresh(ctx); err != nil {
-			return nil, errors.New("已卸载，权限刷新失败，请重启服务")
+			return nil, errors.New("插件已卸载，权限刷新失败，请重启服务")
 		}
 	}
-	notice := "卸载将清理插件菜单及关联角色授权，保留业务表"
-	if files {
-		notice = "删除已卸载插件的源码，保留业务表"
-	}
+	notice := "卸载将删除插件源码、配置、菜单及关联角色授权，保留业务表和业务数据"
 	return &sysin.AddonsRemovalModel{Items: append([]string{notice}, p.Items...), Digest: p.Digest}, nil
 }

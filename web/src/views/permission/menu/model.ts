@@ -25,6 +25,7 @@ export interface State {
   hidden: number;
   affix: number;
   status: number;
+  addonDisabled?: boolean;
   sort: number;
   disabled: boolean;
   children?: State[] | null;

@@ -34,10 +34,13 @@ func Remove(ctx context.Context, db *sql.DB, name, digest string, deleteFiles bo
 	}
 	from, partial, done := consts.AddonsInstallStatusUn, consts.AddonsInstallStatusPurgePartial, consts.AddonsInstallStatusPurged
 	if deleteFiles {
-		from, partial, done = consts.AddonsInstallStatusPurged, consts.AddonsInstallStatusDeletePartial, consts.AddonsInstallStatusDeleted
+		from, partial, done = status, consts.AddonsInstallStatusDeletePartial, consts.AddonsInstallStatusDeleted
+		if status != consts.AddonsInstallStatusUn && status != consts.AddonsInstallStatusPurged && status != consts.AddonsInstallStatusPurgePartial && status != partial {
+			return nil, errors.New("插件状态或版本不符，请先停用插件再卸载")
+		}
 	}
 	if id == 0 || version != m.Version || status != from && status != partial {
-		return nil, errors.New("插件状态或版本不符，请先停用后卸载，卸载完成后才能删除")
+		return nil, errors.New("插件状态或版本不符，请先停用插件再卸载")
 	}
 	if err = CheckTransactional(ctx, db, []string{"hg_sys_addons_install", "hg_admin_menu", "hg_admin_role_menu", "hg_sys_addons_resources", "hg_sys_addons_config"}); err != nil {
 		return nil, fmt.Errorf("无法验证资源归属，旧安装不能自动清理: %w", err)
@@ -60,7 +63,9 @@ func Remove(ctx context.Context, db *sql.DB, name, digest string, deleteFiles bo
 		return nil, errors.New("存在关联代码生成记录，请先核对生成文件及菜单")
 	}
 	plan := &Removal{}
-	ids, roles, err := reviewMenus(ctx, tx, name, o.Menus, deleteFiles, plan)
+	menusRemoved := deleteFiles && status == consts.AddonsInstallStatusPurged
+	allowMissingMenus := deleteFiles && (status == consts.AddonsInstallStatusPurgePartial || status == consts.AddonsInstallStatusDeletePartial)
+	ids, roles, err := reviewMenus(ctx, tx, name, o.Menus, menusRemoved, allowMissingMenus, plan)
 	if err != nil {
 		return nil, err
 	}
@@ -87,12 +92,20 @@ func Remove(ctx context.Context, db *sql.DB, name, digest string, deleteFiles bo
 		return nil, errors.New("操作范围已变化，请重新预览")
 	}
 	// Persist the disabled intermediate state independently before irreversible changes.
-	if status == from {
+	if status != partial && (deleteFiles || status == from) {
 		if err = transition(ctx, conn, id, status, partial, version); err != nil {
 			return nil, err
 		}
 	}
 	if deleteFiles {
+		for _, mid := range ids {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM hg_admin_role_menu WHERE menu_id=?`, mid); err != nil {
+				return nil, err
+			}
+			if _, err = tx.ExecContext(ctx, `DELETE FROM hg_admin_menu WHERE id=?`, mid); err != nil {
+				return nil, err
+			}
+		}
 		if err = addons.StageSourceDeletion(name, filesDigest); err != nil {
 			return nil, err
 		}
@@ -145,9 +158,9 @@ func queryIDs(ctx context.Context, tx *sql.Tx, q string, args ...any) ([]int64, 
 	}
 	return ids, rows.Err()
 }
-func reviewMenus(ctx context.Context, tx *sql.Tx, name string, owned map[int64]string, deleted bool, plan *Removal) ([]int64, [][]int64, error) {
+func reviewMenus(ctx context.Context, tx *sql.Tx, name string, owned map[int64]string, deleted, allowMissing bool, plan *Removal) ([]int64, [][]int64, error) {
 	prefix := "/addons/" + name + "/"
-	candidates, err := queryIDs(ctx, tx, `SELECT id FROM hg_admin_menu WHERE name=? OR LEFT(component,CHAR_LENGTH(?))=? OR REGEXP_LIKE(permissions,?) FOR UPDATE`, consts.AddonsTag+name, prefix, prefix, "(^|,)[[:space:]]*/"+name+"/")
+	candidates, err := queryIDs(ctx, tx, `SELECT id FROM hg_admin_menu WHERE name=? OR LEFT(component,CHAR_LENGTH(?))=? OR permissions REGEXP ? FOR UPDATE`, consts.AddonsTag+name, prefix, prefix, "(^|,)[[:space:]]*/"+name+"/")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -165,14 +178,30 @@ func reviewMenus(ctx context.Context, tx *sql.Tx, name string, owned map[int64]s
 	total := 0
 	for _, id := range ids {
 		key, title, e := menuIdentity(ctx, tx, id)
+		missing := errors.Is(e, sql.ErrNoRows)
 		if deleted {
-			if !errors.Is(e, sql.ErrNoRows) {
+			if !missing {
 				return nil, nil, errors.New("原菜单仍存在或已被复用")
 			}
-		} else if e != nil || key != owned[id] {
+		} else if !(missing && allowMissing) && (e != nil || key != owned[id]) {
 			return nil, nil, fmt.Errorf("菜单 %d 已修改或缺失", id)
 		}
 		children, e := queryIDs(ctx, tx, `SELECT id FROM hg_admin_menu WHERE pid=? FOR UPDATE`, id)
+		if e != nil {
+			return nil, nil, e
+		}
+		if missing && allowMissing {
+			if len(children) != 0 {
+				return nil, nil, fmt.Errorf("菜单 %d 已缺失但仍包含子菜单", id)
+			}
+			grants, grantErr := queryIDs(ctx, tx, `SELECT role_id FROM hg_admin_role_menu WHERE menu_id=? ORDER BY role_id FOR UPDATE`, id)
+			if grantErr != nil {
+				return nil, nil, grantErr
+			}
+			roles = append(roles, grants)
+			total += len(grants)
+			continue
+		}
 		if e != nil {
 			return nil, nil, e
 		}

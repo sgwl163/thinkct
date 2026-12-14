@@ -77,7 +77,7 @@ type UnInstallRes struct {
 }
 
 type PurgeReq struct {
-	g.Meta `path:"/addons/purge" method:"post" tags:"插件管理" summary:"预览或卸载插件，清理菜单及角色授权，保留业务表"`
+	g.Meta `path:"/addons/purge" method:"post" tags:"插件管理" summary:"预览或卸载插件，删除源码及配置，清理菜单和角色授权，保留业务表"`
 	sysin.AddonsRemovalInp
 }
 

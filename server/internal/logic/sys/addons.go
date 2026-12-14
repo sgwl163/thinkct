@@ -147,7 +147,21 @@ func (s *sSysAddons) Build(ctx context.Context, in *sysin.AddonsBuildInp) (err e
 	option.Config = config.Addon
 	option.Skeleton = in.Skeleton
 	option.Extend = in.Extend
-	return addons.Build(ctx, option)
+	if err = addons.Build(ctx, option); err != nil {
+		return err
+	}
+
+	// Rebuilding a deleted addon makes its retained installation row installable.
+	cols := dao.SysAddonsInstall.Columns()
+	_, err = dao.SysAddonsInstall.Ctx(ctx).
+		Where(cols.Name, in.Skeleton.Name).
+		Where(cols.Status, consts.AddonsInstallStatusDeleted).
+		Data(g.Map{cols.Status: consts.AddonsInstallStatusNo, cols.Version: in.Skeleton.Version}).
+		Update()
+	if err != nil {
+		return gerror.Wrap(err, "插件源码已生成，但安装状态恢复失败，请刷新列表或重试")
+	}
+	return nil
 }
 
 // Install 安装模块
@@ -221,5 +235,12 @@ func (s *sSysAddons) changeWithMenus(ctx context.Context, name string, upgrade b
 
 // UnInstall 保留原停用接口
 func (s *sSysAddons) UnInstall(ctx context.Context, in *sysin.AddonsUnInstallInp) (err error) {
-	return withAddon(ctx, in.Name, func(m *addonWithMenus, _ *sql.Conn) error { return addons.UnInstall(m) })
+	err = withAddon(ctx, in.Name, func(m *addonWithMenus, _ *sql.Conn) error { return addons.UnInstall(m) })
+	if err != nil {
+		return err
+	}
+	if err = casbin.Refresh(ctx); err != nil {
+		return gerror.Wrap(err, "插件已停用，但权限刷新失败，请刷新页面或重启服务")
+	}
+	return nil
 }

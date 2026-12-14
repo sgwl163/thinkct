@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	_ "hotgo/addons/forum"
+	_ "hotgo/addons/modules"
 	"hotgo/internal/library/addons"
 )
 
@@ -72,6 +73,83 @@ func TestForumSource(t *testing.T) {
 		t.Fatal("unexpected files", meta.SHA256)
 	}
 	t.Log(len(z.File), "entries")
+}
+
+func TestAppAuthSourceExportOnly(t *testing.T) {
+	appAuthManifest, ok := addons.Inventory("appAuth")
+	if !ok || appAuthManifest.Independent("appAuth") {
+		t.Fatal("appAuth must remain registered and non-independent")
+	}
+	scope := addons.SourceScope("appAuth")
+	if scope == "" || !strings.Contains(scope, "不能直接导入安装") {
+		t.Fatalf("unexpected appAuth export scope: %q", scope)
+	}
+	if addons.SourceScope("forum") == "" {
+		t.Fatal("independent forum export scope should remain available")
+	}
+
+	t.Chdir("../../..")
+	data, err := addons.PackSource("appAuth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var archiveManifest addons.Manifest
+	var metadata struct {
+		Format  string
+		Install string
+		Scope   string
+		SHA256  map[string]string
+	}
+	for _, file := range z.File {
+		if strings.HasPrefix(file.Name, "server/internal/") {
+			t.Fatalf("host internal source must not be exported: %s", file.Name)
+		}
+		if file.Name == "server/addons/appAuth/addon.json" {
+			f, err := file.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = json.NewDecoder(f).Decode(&archiveManifest)
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if file.Name == "source.json" {
+			f, err := file.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = json.NewDecoder(f).Decode(&metadata)
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if archiveManifest.Name != "appAuth" || len(archiveManifest.Tables) != 0 || len(archiveManifest.Shared) != 5 || archiveManifest.Blocked == "" {
+		t.Fatalf("shared host ownership declaration was not preserved: %+v", archiveManifest)
+	}
+	if metadata.Format != "hotgo-source-export/1" || !strings.Contains(metadata.Install, "不支持直接导入") || metadata.Scope == "" || len(metadata.SHA256) != len(z.File)-1 {
+		t.Fatalf("unexpected export metadata: %+v", metadata)
+	}
+	for _, required := range []string{
+		"server/addons/appAuth/main.go",
+		"server/addons/modules/appAuth.go",
+		"web/src/api/addons/appAuth/appAuth/index.ts",
+		"web/src/views/addons/appAuth/appAuth/index.vue",
+	} {
+		if _, err := fs.Stat(z, required); err != nil {
+			t.Errorf("missing appAuth source %s: %v", required, err)
+		}
+	}
+	if _, err := addons.OpenSource(bytes.NewReader(data), int64(len(data))); err == nil {
+		t.Fatal("export-only archive must not be accepted for import")
+	}
 }
 
 func TestSourceWorkspace(t *testing.T) {

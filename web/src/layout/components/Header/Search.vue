@@ -9,9 +9,8 @@ import { tree2FlatArray } from '@/utils/tree';
 import { cloneDeep, debounce } from 'lodash-es';
 
 const routeStore = useAsyncRouteStore();
-const meun = routeStore.getMenus
 const menusFlat = computed(()=>{
-  const copyMeun = cloneDeep(meun)
+  const copyMeun = cloneDeep(routeStore.getMenus)
   // 菜单打平
   return tree2FlatArray(copyMeun)
 })

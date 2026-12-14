@@ -58,7 +58,7 @@
             请核对以下清单。{{
               removal.action === 'delete'
                 ? '删除源码后需重新构建并部署，插件表和数据会保留。'
-                : '卸载仅清理插件菜单及相关授权，保留源码、插件表和数据。'
+                : '卸载会删除插件源码、配置、菜单及关联授权，插件表和业务数据会保留。'
             }}
           </n-alert>
           <n-scrollbar class="removal-items">
@@ -178,6 +178,9 @@
   import { newState, schemas, columns, loadOptions } from './model';
   import { adaModalWidth } from '@/utils/hotgo';
   import { useDictStore } from '@/store/modules/dict';
+  import { useAsyncRouteStoreWidthOut } from '@/store/modules/asyncRoute';
+  import { useUserStoreWidthOut } from '@/store/modules/user';
+  import router from '@/router';
 
   import SettingsModal from './SettingsModal.vue';
 
@@ -186,6 +189,8 @@
   const zipInput = ref<HTMLInputElement>();
   const uploading = ref(false);
   const dict = useDictStore();
+  const asyncRouteStore = useAsyncRouteStoreWidthOut();
+  const userStore = useUserStoreWidthOut();
   const dialog = useDialog();
   const message = useMessage();
   const showModal = ref(false);
@@ -258,10 +263,10 @@
           onClick: () => previewRemoval(name, 'purge'),
         },
         {
-          label: '重试删除',
+          label: '重试卸载',
           type: 'error',
-          ifShow: status === 7 && can('delete'),
-          onClick: () => previewRemoval(name, 'delete'),
+          ifShow: status === 7 && can('purge'),
+          onClick: () => previewRemoval(name, 'purge'),
         },
       ];
       const more = [
@@ -374,6 +379,46 @@
         prompt.loading = true;
         try {
           await request({ name: record.name });
+          if (action === '停用' || action === '启用') {
+            const initialRoute = router.currentRoute.value;
+            const isAddonRoute = (route) => {
+              const name = String(route.name || '');
+              const prefix = `addons_${record.name}`;
+              return name === prefix || name.startsWith(`${prefix}_`) || name.startsWith(`${prefix}/`);
+            };
+            const fromAddon = initialRoute.matched.some(isAddonRoute);
+            if (action === '启用') {
+              message.success('插件已启用，请重启服务后加载插件路由');
+              return;
+            }
+            const previousRoutes = asyncRouteStore.getRouters();
+            try {
+              const userInfo = await userStore.GetInfo();
+              const routes = await asyncRouteStore.generateRoutes(userInfo);
+              previousRoutes.forEach((route: any) => {
+                if (route.name && router.hasRoute(route.name)) {
+                  router.removeRoute(route.name);
+                }
+              });
+              routes.forEach((route: any) => router.addRoute(route));
+              asyncRouteStore.setDynamicAddedRoute(true);
+              const currentRoute = router.currentRoute.value;
+              if (currentRoute.matched.some(isAddonRoute)) {
+                await router.replace('/');
+              } else if (currentRoute.fullPath === initialRoute.fullPath) {
+                await router.replace({
+                  path: currentRoute.path,
+                  query: currentRoute.query,
+                  hash: currentRoute.hash,
+                });
+              }
+              message.success('插件已停用，菜单和权限已刷新');
+            } catch (refreshError) {
+              message.error('插件已停用，但菜单刷新失败，请重新登录以刷新权限和路由');
+              throw refreshError;
+            }
+            return;
+          }
           message.success(`${action}成功，请重启服务`);
         } catch {
           // 由 HTTP 客户端提示错误，刷新后按最新状态重试。
@@ -426,7 +471,7 @@
       await removalActions[action]({ name, digest, confirmed: true });
       message.success(
         action === 'purge'
-          ? '插件已卸载，插件表和数据已保留'
+          ? '插件已卸载，源码已删除，插件表和业务数据已保留'
           : '源码已删除，插件表和数据已保留，请重新构建并部署'
       );
     } catch {

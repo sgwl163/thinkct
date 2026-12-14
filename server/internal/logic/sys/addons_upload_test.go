@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	_ "hotgo/addons/forum"
+	_ "hotgo/addons/modules"
 	"mime/multipart"
 	"net/http/httptest"
 	"path/filepath"
@@ -112,5 +113,18 @@ func TestAddonSourceContract(t *testing.T) {
 	m.Name = "notCompiledFixture"
 	if _, err := compiledSource(m); err == nil {
 		t.Fatal("accepted missing plugin")
+	}
+	appAuth, ok := addons.Inventory("appAuth")
+	if !ok {
+		t.Fatal("missing appAuth fixture")
+	}
+	independentAppAuth := appAuth
+	independentAppAuth.Shared = nil
+	independentAppAuth.Blocked = ""
+	if _, err := compiledSource(independentAppAuth); err == nil {
+		t.Fatal("accepted independent upload manifest for non-independent compiled appAuth")
+	}
+	if _, err := compiledSource(appAuth); err == nil {
+		t.Fatal("accepted export-only appAuth as an installable source")
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/gogf/gf/v2/text/gstr"
 	"hotgo/internal/consts"
 	"hotgo/internal/model"
+	"hotgo/utility/addonsettings"
 	"hotgo/utility/validate"
 	"io/fs"
 	"os"
@@ -110,6 +111,31 @@ func publishSources(name string, outputs map[string][]byte) (err error) {
 	return err
 }
 
+func isDefaultAddonTemplate(templates string) bool {
+	path := filepath.ToSlash(filepath.Clean(templates))
+	return strings.HasSuffix(strings.ToLower(path), "/resource/generate/default/addon")
+}
+
+func addonTemplateDestination(roots []string, rel string) (string, error) {
+	if !fs.ValidPath(rel) || strings.ContainsAny(rel, `\\:`) || !filepath.IsLocal(filepath.FromSlash(rel)) {
+		return "", fmt.Errorf("invalid relative path %q", rel)
+	}
+	root, target := 0, rel
+	for prefix, index := range map[string]int{"web/api/": 2, "web/views/": 3} {
+		if strings.HasPrefix(rel, prefix) {
+			root, target = index, strings.TrimPrefix(rel, prefix)
+			break
+		}
+	}
+	if root != 0 && (!fs.ValidPath(target) || target == ".") {
+		return "", fmt.Errorf("empty or invalid web template path %q", rel)
+	}
+	if root == 0 && strings.HasPrefix(rel, "web/") {
+		return "", fmt.Errorf("unknown web template path %q", rel)
+	}
+	return roots[root] + "/" + target, nil
+}
+
 func renderSources(sk Skeleton, templates string, public, view bool) (map[string][]byte, error) {
 	replaces := map[string]string{
 		"@{.label}":       sk.Label,
@@ -123,6 +149,18 @@ func renderSources(sk Skeleton, templates string, public, view bool) (map[string
 	}
 	sk.RootPath = ""
 	meta := Manifest{Skeleton: sk, Format: 1, Namespace: "hg_addon_" + strings.ToLower(sk.Name) + "_", Tables: []string{}, Shared: []string{}}
+	if isDefaultAddonTemplate(templates) {
+		meta.Settings = addonsettings.Fields{
+			{Key: "displayTitle", Label: "展示标题", Type: "text", Default: "插件首页", Help: "显示在插件首页的自定义标题"},
+			{Key: "welcomeMessage", Label: "欢迎语", Type: "textarea", Default: "欢迎使用本插件", Help: "显示在插件首页的说明文字"},
+			{Key: "showWelcome", Label: "显示欢迎语", Type: "switch", Default: true},
+			{Key: "showPluginInfo", Label: "显示插件信息", Type: "switch", Default: true},
+			{Key: "showRefreshButton", Label: "显示刷新按钮", Type: "switch", Default: true},
+			{Key: "welcomeType", Label: "欢迎提示类型", Type: "select", Default: "info", Options: []addonsettings.Option{{Label: "信息", Value: "info"}, {Label: "成功", Value: "success"}, {Label: "警告", Value: "warning"}}},
+			{Key: "refreshButtonText", Label: "刷新按钮文字", Type: "text", Default: "刷新信息"},
+			{Key: "footerText", Label: "页脚说明", Type: "textarea", Default: ""},
+		}
+	}
 	if err := meta.Validate(sk.Name); err != nil {
 		return nil, err
 	}
@@ -158,9 +196,14 @@ func renderSources(sk Skeleton, templates string, public, view bool) (map[string
 			return err
 		}
 		rel = strings.TrimSuffix(filepath.ToSlash(rel), ".template")
-		dest := roots[0] + "/" + rel
-		if !fs.ValidPath(rel) || files[dest] != nil {
-			return fmt.Errorf("invalid or duplicate template %s", path)
+		dest, err := addonTemplateDestination(roots, rel)
+		if err != nil {
+			return fmt.Errorf("invalid template %s: %w", path, err)
+		}
+		for existing := range files {
+			if strings.EqualFold(existing, dest) {
+				return fmt.Errorf("duplicate template destination %s", dest)
+			}
 		}
 		b, err := readSource(path)
 		if err != nil {

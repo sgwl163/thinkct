@@ -70,6 +70,48 @@ func TestSourceLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSourceLegacyDefaultV1(t *testing.T) {
+	server, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceWorkspace(t)
+	legacyTemplates := filepath.Join(server, "resource/generate/legacy/addon-v1")
+	err = filepath.WalkDir(legacyTemplates, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			return walkErr
+		}
+		rel, err := filepath.Rel(legacyTemplates, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return createSource(filepath.Join("resource/generate/legacy/addon-v1", rel), data, 0644)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Build(t.Context(), &BuildOption{
+		Skeleton: Skeleton{Name: "legacyFixture", Version: "1.0.0"},
+		Config:   &model.BuildAddonConfig{SrcPath: filepath.Join(server, "resource/generate/legacy/addon-v1")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(sourceRecord("legacyFixture")); err != nil {
+		t.Fatal(err)
+	}
+	paths, digest, err := SourcePlan("legacyFixture")
+	if err != nil || len(paths) != 6 {
+		t.Fatalf("legacy source plan: %v, %v", paths, err)
+	}
+	if err := RemoveSources("legacyFixture", digest); err != nil {
+		t.Fatal(err)
+	}
+}
 func TestSourceGuard(t *testing.T) {
 	for path, data := range map[string]string{
 		"../web/src/api/addons/shared.ts": "import './demo/config'",

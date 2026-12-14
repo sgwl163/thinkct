@@ -7,6 +7,9 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
+	"strconv"
+
 	"hotgo/api/admin/role"
 	"hotgo/internal/consts"
 	"hotgo/internal/dao"
@@ -43,18 +46,112 @@ func (s *sAdminMenu) Model(ctx context.Context, option ...*handler.Option) *gdb.
 	return handler.Model(dao.AdminMenu.Ctx(ctx), option...)
 }
 
-// Delete 删除
+// menuDeleteIDs accepts a single ID or an array, rejecting non-positive and fractional values.
+func menuDeleteIDs(value any) ([]int64, error) {
+	raw, err := json.Marshal(value)
+	if err != nil || len(raw) == 0 {
+		return nil, gerror.New("菜单ID无效")
+	}
+	items := []json.RawMessage{raw}
+	if raw[0] == '[' {
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return nil, gerror.New("菜单ID无效")
+		}
+	}
+	if len(items) == 0 {
+		return nil, gerror.New("请选择要删除的菜单")
+	}
+	ids := make([]int64, 0, len(items))
+	seen := make(map[int64]struct{}, len(items))
+	for _, item := range items {
+		var rawID string
+		if len(item) > 0 && item[0] == '"' {
+			if err := json.Unmarshal(item, &rawID); err != nil {
+				return nil, gerror.New("菜单ID无效")
+			}
+		} else {
+			rawID = string(item)
+		}
+		if rawID == "" {
+			return nil, gerror.New("菜单ID无效")
+		}
+		for _, digit := range rawID {
+			if digit < '0' || digit > '9' {
+				return nil, gerror.New("菜单ID无效")
+			}
+		}
+		id, err := strconv.ParseInt(rawID, 10, 64)
+		if err != nil || id <= 0 {
+			return nil, gerror.New("菜单ID无效")
+		}
+		if _, ok := seen[id]; !ok {
+			ids = append(ids, id)
+			seen[id] = struct{}{}
+		}
+	}
+	return ids, nil
+}
+
+// Delete deletes one or more menus atomically, without implicitly deleting unselected children.
 func (s *sAdminMenu) Delete(ctx context.Context, in *adminin.MenuDeleteInp) (err error) {
-	exist, err := dao.AdminMenu.Ctx(ctx).Where(dao.AdminMenu.Columns().Pid, in.Id).One()
+	ids, err := menuDeleteIDs(in.Id)
 	if err != nil {
-		err = gerror.Wrap(err, consts.ErrorORM)
 		return err
 	}
-	if !exist.IsEmpty() {
-		return gerror.New("请先删除该菜单下的所有菜单！")
+	idSet := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		idSet[id] = struct{}{}
 	}
-	_, err = dao.AdminMenu.Ctx(ctx).Where(dao.AdminMenu.Columns().Id, in.Id).Delete()
-	return
+
+	err = dao.AdminMenu.Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		var menus []entity.AdminMenu
+		if err := dao.AdminMenu.Ctx(ctx).WhereIn(dao.AdminMenu.Columns().Id, ids).OrderAsc(dao.AdminMenu.Columns().Level).LockUpdate().Scan(&menus); err != nil {
+			return gerror.Wrap(err, consts.ErrorORM)
+		}
+		if len(menus) != len(ids) {
+			return gerror.New("部分菜单已不存在，请刷新后重试")
+		}
+
+		menuTitles := make(map[int64]string, len(menus))
+		for _, menu := range menus {
+			menuTitles[menu.Id] = menu.Title
+		}
+		var children []entity.AdminMenu
+		if err := dao.AdminMenu.Ctx(ctx).WhereIn(dao.AdminMenu.Columns().Pid, ids).LockUpdate().Scan(&children); err != nil {
+			return gerror.Wrap(err, consts.ErrorORM)
+		}
+		for _, child := range children {
+			if _, selected := idSet[child.Id]; !selected {
+				return gerror.Newf("请先选择或删除“%s”下的所有子菜单", menuTitles[child.Pid])
+			}
+		}
+
+		if _, err := dao.AdminRoleMenu.Ctx(ctx).WhereIn(dao.AdminRoleMenu.Columns().MenuId, ids).Delete(); err != nil {
+			return gerror.Wrap(err, "清理菜单角色权限失败")
+		}
+		// Delete deepest nodes first to preserve the existing single-delete constraint.
+		for i := len(menus) - 1; i >= 0; i-- {
+			result, err := dao.AdminMenu.Ctx(ctx).Where(dao.AdminMenu.Columns().Id, menus[i].Id).Delete()
+			if err != nil {
+				return gerror.Wrap(err, consts.ErrorORM)
+			}
+			affected, err := result.RowsAffected()
+			if err != nil {
+				return gerror.Wrap(err, consts.ErrorORM)
+			}
+			if affected != 1 {
+				return gerror.New("菜单数据已变更，请刷新后重试")
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if err := casbin.Refresh(ctx); err != nil {
+		return gerror.Wrap(err, "菜单已删除，但权限刷新失败，请重试权限刷新或重启服务")
+	}
+	return nil
 }
 
 // VerifyUnique 验证菜单唯一属性
@@ -132,8 +229,14 @@ func (s *sAdminMenu) List(ctx context.Context, in *adminin.MenuListInp) (res *ad
 		return
 	}
 
+	addonDisabledIDs, err := loadDirectAddonDisabledMenuIDs(ctx, models)
+	if err != nil {
+		return nil, gerror.Wrap(err, "读取插件菜单状态失败")
+	}
+
 	res = new(adminin.MenuListModel)
 	res.List = s.treeList(0, models)
+	markAddonDisabledMenuTree(res.List, addonDisabledIDs)
 	return
 }
 
@@ -228,6 +331,10 @@ func (s *sAdminMenu) GetMenuList(ctx context.Context, memberId int64) (res *role
 	if err = mod.Order(dao.AdminMenu.Columns().Sort, dao.AdminMenu.Columns().Id, "desc").Scan(&allMenus); err != nil || len(allMenus) == 0 {
 		return
 	}
+	allMenus, err = filterDisabledAddonRouteMenus(ctx, allMenus)
+	if err != nil || len(allMenus) == 0 {
+		return
+	}
 
 	// 生产环境下隐藏一些菜单
 	if gmode.IsProduct() {
@@ -257,15 +364,10 @@ func (s *sAdminMenu) GetMenuList(ctx context.Context, memberId int64) (res *role
 
 // LoginPermissions 获取登录成功后的细粒度权限
 func (s *sAdminMenu) LoginPermissions(ctx context.Context, memberId int64) (lists adminin.MemberLoginPermissions, err error) {
-	type Permissions struct {
-		Permissions string `json:"permissions"`
-	}
-
 	var (
-		allPermissions []*Permissions
-		mod            = dao.AdminMenu.Ctx(ctx).Fields(dao.AdminMenu.Columns().Permissions).
-				Where(dao.AdminMenu.Columns().Status, consts.StatusEnabled).
-				WhereNot(dao.AdminMenu.Columns().Permissions, "")
+		menus []*entity.AdminMenu
+		mod   = dao.AdminMenu.Ctx(ctx).
+			Where(dao.AdminMenu.Columns().Status, consts.StatusEnabled)
 	)
 
 	// 非超管验证允许的菜单列表
@@ -277,20 +379,27 @@ func (s *sAdminMenu) LoginPermissions(ctx context.Context, memberId int64) (list
 		mod = mod.Where("id", menuIds)
 	}
 
-	if err = mod.Scan(&allPermissions); err != nil {
+	if err = mod.Scan(&menus); err != nil {
+		return
+	}
+	menus, err = filterDisabledAddonMenus(ctx, menus)
+	if err != nil {
 		return
 	}
 
-	// 无权限
-	if len(allPermissions) == 0 {
-		lists = append(lists, "value")
-		return
-	}
-
-	for _, v := range allPermissions {
-		for _, p := range gstr.Explode(`,`, v.Permissions) {
+	// Apply the non-empty-permission projection after walking the full menu tree,
+	// so addon roots and directories with empty permissions remain available for ownership checks.
+	for _, menu := range menus {
+		if menu.Permissions == "" {
+			continue
+		}
+		for _, p := range gstr.Explode(`,`, menu.Permissions) {
 			lists = append(lists, p)
 		}
+	}
+	if len(lists) == 0 {
+		lists = append(lists, "value")
+		return
 	}
 
 	lists = convert.UniqueSlice(lists)
@@ -298,6 +407,13 @@ func (s *sAdminMenu) LoginPermissions(ctx context.Context, memberId int64) (list
 }
 
 // treeList 树状列表
+func markAddonDisabledMenuTree(nodes []*adminin.MenuTree, disabledIDs map[int64]struct{}) {
+	for _, node := range nodes {
+		_, node.AddonDisabled = disabledIDs[node.Id]
+		markAddonDisabledMenuTree(node.Children, disabledIDs)
+	}
+}
+
 func (s *sAdminMenu) treeList(pid int64, nodes []*entity.AdminMenu) (list []*adminin.MenuTree) {
 	list = make([]*adminin.MenuTree, 0)
 	for _, v := range nodes {

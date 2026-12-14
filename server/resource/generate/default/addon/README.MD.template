@@ -1,7 +1,35 @@
 # @{.name}
 
-`addon.json` 是插件清单，修改后需重新编译。按需声明 `settings`，由后台统一渲染设置表单。
+`addon.json` 是插件清单，包含插件元信息和非敏感通用设置声明。配置声明由平台校验和保存，不需要插件单独建表。
 
-使用代码生成器的插件模板添加业务模块。`logic/logic.go` 由服务生成器维护，`router/genrouter` 注册生成的后台路由。手写路由可在 `main.go` 的 `Bind` 中追加。
+## 目录结构
 
-有独立表时，在 `schema.go` 的 `EnsureSchema` 中按最新结构补齐缺表。字段或索引有变化时，在 `upgrade.go` 实现 `func (m *module) Upgrades() []addons.UpgradeStep`，按版本递增声明可重复执行的步骤。可在 `ValidateSchema` 中检查最终结构。仅修改业务代码时无需增加升级文件。
+- `api/admin/`：后台首页及配置 API 契约。
+- `controller/admin/`：后台 API 控制器。
+- `global/`：插件生命周期初始化及 Skeleton 访问。
+- `logic/`、`service/`、`model/`：业务逻辑、服务接口和输入输出模型扩展点。
+- `router/`：后台管理、公开 API、前台 Home 和 WebSocket 路由入口；`genrouter/` 留给代码生成器注册后台模块。
+- `web/src/api/addons/@{.name}/`、`web/src/views/addons/@{.name}/`：管理端 API 和首页/配置页面。
+
+## 路由入口
+
+`main.go` 通过 `addons.Routes` 注册 `router.Admin`、`router.Api`、`router.Home` 和 `router.WebSocket`。`router/admin.go` 汇总后台 `genrouter.Register`，后台生成路由统一使用 `AdminAuth`。
+
+- 后台首页：`GET /@{.name}/home/list`，权限 `@{.name}/home/list`。
+- 读取配置：`GET /@{.name}/config/list`，权限 `@{.name}/config/list`。
+- 保存配置：`POST /@{.name}/config/update`，权限 `@{.name}/config/update`。
+- 公开 API、前台页面和 WebSocket 入口分别位于 `router/api.go`、`router/home.go`、`router/websocket.go`，可按需添加具体处理器。
+
+安装插件并同步菜单后，可在“插件配置”菜单编辑设置，也可通过“开发工具 → 插件管理 → 配置”使用平台通用配置弹窗。两个入口读写同一份配置。
+
+## 通用配置
+
+默认示例包含展示标题、欢迎语、显示欢迎语开关、显示插件信息、显示刷新按钮、欢迎提示类型、刷新按钮文字和页脚说明。插件首页会展示这些设置的效果。
+
+设置在 `addon.json` 的 `settings` 数组声明，支持 `text`、`textarea`、`number`、`switch` 和 `select`。每项可配置 `key`、`label`、`type`、`default`，并按需增加 `required`、`help`；`select` 还需提供 `options`。新增或修改设置后重新编译并更新插件。
+
+业务逻辑通过 `service.SysAddonsConfig().GetSettings(ctx, "@{.name}")` 读取清单声明的有效值；未保存的字段使用默认值。配置 API 的插件名称由后端固定，不接受客户端指定。清单通用配置仅用于非敏感选项，不要保存密码、令牌或密钥。
+
+## 代码生成与数据结构
+
+`logic/logic.go` 由服务生成器维护。使用代码生成器添加 CRUD 模块时，生成路由注册到 `router/genrouter`。有独立表时再按项目规范添加 Schema 安装与升级逻辑；默认脚手架不创建业务数据表。

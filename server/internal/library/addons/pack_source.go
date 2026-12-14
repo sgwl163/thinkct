@@ -22,8 +22,24 @@ func SourceScope(name string) string {
 	return m.SourceScope(name)
 }
 
+func appAuthExportOnly(m Manifest) bool {
+	return m.Name == "appAuth" && m.Namespace == "hg_app_" && len(m.Tables) == 0 && m.Blocked == "宿主共享应用表，禁止整表迁移" && slices.Equal(m.Shared, []string{
+		"hg_app_auth",
+		"hg_app_daoban",
+		"hg_app_log",
+		"hg_app_products",
+		"hg_app_version",
+	})
+}
+
 func (m Manifest) SourceScope(name string) string {
-	if sourceName(name) != nil || !m.Independent(name) {
+	if sourceName(name) != nil || m.Validate(name) != nil {
+		return ""
+	}
+	if appAuthExportOnly(m) {
+		return "仅导出插件源码、注册文件、后台页面及专属资源；依赖宿主共享应用表和内部模型，不含宿主模型及业务数据，不能直接导入安装"
+	}
+	if !m.Independent(name) {
 		return ""
 	}
 	scope := "插件源码、注册文件、后台页面及专属资源（按项目实际文件打包）"
@@ -40,11 +56,15 @@ const sourceTypes = " .go .vue .ts .tsx .js .jsx .css .scss .less .html .tpl .tm
 
 // PackSource exports current development files, never the deletion ledger or database rows.
 func PackSource(name string) ([]byte, error) {
-	m, _ := Inventory(name)
+	m, ok := Inventory(name)
+	if !ok {
+		return nil, errors.New("插件清单无效或尚未编译")
+	}
 	scope := m.SourceScope(name)
 	if scope == "" {
 		return nil, errors.New("插件清单无效或含共享依赖，无法独立打包")
 	}
+	exportOnly := appAuthExportOnly(m)
 	sourceMu.Lock()
 	defer sourceMu.Unlock()
 	roots := sourceRoots(name)
@@ -69,7 +89,7 @@ func PackSource(name string) ([]byte, error) {
 		switch file {
 		case roots[0] + "/addon.json":
 			var disk Manifest
-			if json.Unmarshal(data, &disk) != nil || disk.Validate(name) != nil || disk.Version != m.Version || disk.Namespace != m.Namespace || !slices.Equal(disk.Tables, m.Tables) || len(disk.Shared) > 0 || disk.Blocked != "" {
+			if json.Unmarshal(data, &disk) != nil || disk.Validate(name) != nil || disk.Version != m.Version || disk.Namespace != m.Namespace || !slices.Equal(disk.Tables, m.Tables) || !slices.Equal(disk.Shared, m.Shared) || disk.Blocked != m.Blocked {
 				return errors.New("插件声明与运行版本不一致，请重新构建后打包")
 			}
 		case roots[1]:
@@ -135,21 +155,27 @@ func PackSource(name string) ([]byte, error) {
 		}
 	}
 	// 插件内模型已随目录收集。只有旧布局才从宿主补充专属文件。
-	for _, table := range m.Tables {
-		filename := strings.TrimPrefix(table, "hg_") + ".go"
-		local := hashes[path.Join("server", roots[0], "dao", filename)] != ""
-		for _, dir := range []string{"dao", "dao/internal", "model/do", "model/entity"} {
-			if local {
-				if hashes[path.Join("server", roots[0], dir, filename)] == "" {
-					return nil, fmt.Errorf("缺少插件模型: %s/%s", dir, filename)
+	if !exportOnly {
+		for _, table := range m.Tables {
+			filename := strings.TrimPrefix(table, "hg_") + ".go"
+			local := hashes[path.Join("server", roots[0], "dao", filename)] != ""
+			for _, dir := range []string{"dao", "dao/internal", "model/do", "model/entity"} {
+				if local {
+					if hashes[path.Join("server", roots[0], dir, filename)] == "" {
+						return nil, fmt.Errorf("缺少插件模型: %s/%s", dir, filename)
+					}
+				} else if err := add("internal/" + dir + "/" + filename); err != nil {
+					return nil, err
 				}
-			} else if err := add("internal/" + dir + "/" + filename); err != nil {
-				return nil, err
 			}
 		}
 	}
 	install := "上传源码 ZIP，待编译时手动构建发布后端及管理端，再到插件管理安装。"
 	format := "hotgo-source/1"
+	if exportOnly {
+		install = "此包仅供备份、审阅及兼容宿主中的人工合入，不支持直接导入或安装。"
+		format = "hotgo-source-export/1"
+	}
 	meta, err := w.Create("source.json")
 	if err != nil {
 		return nil, err
