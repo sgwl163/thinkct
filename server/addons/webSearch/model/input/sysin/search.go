@@ -59,6 +59,7 @@ type SearchResult struct {
 }
 
 type SearchModel struct {
+	Sponsored       []Sponsored    `json:"sponsored,omitempty"`
 	SearchID        string         `json:"searchId,omitempty"`
 	Query           string         `json:"query"`
 	HighlightTerms  []string       `json:"highlightTerms,omitempty"`

@@ -92,9 +92,6 @@ func beginUpgrade(ctx context.Context, c *sql.Conn, m addons.Module, id int64, s
 				o.Menus = map[int64]string{}
 			}
 			u.Owned = &o
-			if e = u.VerifyMenus(ctx, tx); e != nil {
-				return nil, e
-			}
 		} else if !errors.Is(e, sql.ErrNoRows) {
 			return nil, e
 		}
@@ -151,6 +148,10 @@ func (u *UpgradeRun) Finish(ctx context.Context, tx *sql.Tx, ids []int64) error 
 		}
 		for id := range o.Menus {
 			v, _, err := menuIdentity(ctx, tx, id)
+			if errors.Is(err, sql.ErrNoRows) {
+				delete(o.Menus, id)
+				continue
+			}
 			if err != nil {
 				return err
 			}
@@ -174,17 +175,4 @@ func (u *UpgradeRun) Finish(ctx context.Context, tx *sql.Tx, ids []int64) error 
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM hg_sys_addons_upgrade WHERE install_id=?", u.ID)
 	return err
-}
-
-func (u *UpgradeRun) VerifyMenus(ctx context.Context, tx *sql.Tx) error {
-	if u.Owned == nil {
-		return nil
-	}
-	for mid, want := range u.Owned.Menus {
-		got, _, e := menuIdentity(ctx, tx, mid)
-		if e != nil || got != want {
-			return fmt.Errorf("菜单 %d 归属已变化", mid)
-		}
-	}
-	return nil
 }

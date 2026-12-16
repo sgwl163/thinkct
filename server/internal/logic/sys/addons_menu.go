@@ -60,9 +60,6 @@ func (m *addonWithMenus) completeUpgrade(ctx context.Context) error {
 		change = m.Install
 	}
 	return g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
-		if err := m.run.VerifyMenus(ctx, tx.GetSqlTX()); err != nil {
-			return err
-		}
 		var ids []int64
 		if err := change(context.WithValue(ctx, menuIDsKey{}, &ids)); err != nil {
 			return err

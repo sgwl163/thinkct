@@ -103,6 +103,12 @@ func RunCrawlBatch(ctx context.Context) error {
 
 // RunWebSearchWorker coordinates scheduled maintenance and crawling with immediate runs.
 func RunWebSearchWorker(ctx context.Context) error {
+	if err := expireOfficial(ctx); err != nil {
+		g.Log().Warning(ctx, "官网认证到期维护失败")
+	}
+	if err := purgeAds(ctx); err != nil {
+		g.Log().Warning(ctx, "推广资料清理失败，请检查插件升级状态")
+	}
 	if err := purgeQualityEvents(ctx); err != nil {
 		g.Log().Warning(ctx, "webSearch 搜索统计清理失败，请检查插件结构与定时任务")
 	}

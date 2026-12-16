@@ -1,3 +1,4 @@
+import { groupSearchAds } from './search-ads';
 import { adminMenus } from '@/api/system/menu';
 import { constantRouterIcon } from './router-icons';
 import { RouteRecordRaw } from 'vue-router';
@@ -61,7 +62,7 @@ export const routerGenerator = (routerMap, parent?): any[] => {
  */
 export async function generatorDynamicRouter(): Promise<RouteRecordRaw[]> {
   const result = await adminMenus();
-  const routeList = routerGenerator(result?.list ?? []);
+  const routeList = routerGenerator(groupSearchAds(result?.list ?? []));
   return asyncImportRoute(routeList) as RouteRecordRaw[];
 }
 

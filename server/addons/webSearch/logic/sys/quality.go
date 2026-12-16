@@ -75,6 +75,7 @@ func (s *sSysSearch) PublicSearch(ctx context.Context, in *sysin.SearchInp) (*sy
 			return err
 		})
 	}
+	result.Sponsored = sponsored(ctx, in, result)
 	return result, nil
 }
 

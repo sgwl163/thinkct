@@ -161,25 +161,22 @@ func (s *sAdminMenu) VerifyUnique(ctx context.Context, in *adminin.VerifyUniqueI
 	}
 
 	cols := dao.AdminMenu.Columns()
-	msgMap := g.MapStrStr{
-		cols.Name:  "菜单编码已存在，请换一个",
-		cols.Title: "菜单名称已存在，请换一个",
-	}
-
-	for k, v := range in.Where {
-		if v == "" {
-			continue
-		}
-		message, ok := msgMap[k]
-		if !ok {
-			err = gerror.Newf("字段 [ %v ] 未配置唯一属性验证", k)
-			return
-		}
-		if err = hgorm.IsUnique(ctx, &dao.AdminMenu, g.Map{k: v}, message, in.Id); err != nil {
-			return
+	for k := range in.Where {
+		if k != cols.Name && k != cols.Title && k != cols.Pid {
+			return gerror.Newf("字段 [ %v ] 未配置唯一属性验证", k)
 		}
 	}
-	return
+	// 菜单编码全局唯一，显示名称仅在目标父菜单下唯一。
+	if name := in.Where[cols.Name]; name != nil && name != "" {
+		if err = hgorm.IsUnique(ctx, &dao.AdminMenu, g.Map{cols.Name: name}, "菜单编码已存在，请换一个", in.Id); err != nil {
+			return err
+		}
+	}
+	if title := in.Where[cols.Title]; title != nil && title != "" {
+		pid := max(gconv.Int64(in.Where[cols.Pid]), 0)
+		return hgorm.IsUnique(ctx, &dao.AdminMenu, g.Map{cols.Pid: pid, cols.Title: title}, "同一上级菜单下已存在该名称，请换一个", in.Id)
+	}
+	return nil
 }
 
 // Edit 修改/新增
@@ -188,6 +185,7 @@ func (s *sAdminMenu) Edit(ctx context.Context, in *adminin.MenuEditInp) (err err
 	err = s.VerifyUnique(ctx, &adminin.VerifyUniqueInp{
 		Id: in.Id,
 		Where: g.Map{
+			dao.AdminMenu.Columns().Pid:   in.Pid,
 			dao.AdminMenu.Columns().Title: in.Title,
 			dao.AdminMenu.Columns().Name:  in.Name,
 		},

@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS hg_websearch_official (
+  id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  advertiser_id BIGINT NOT NULL,
+  owner_version BIGINT NOT NULL,
+  submitted_version BIGINT NOT NULL,
+  parent_id BIGINT NOT NULL DEFAULT 0,
+  brand VARCHAR(100) NOT NULL,
+  host VARCHAR(253) NOT NULL,
+  method VARCHAR(20) NOT NULL,
+  evidence_ref VARCHAR(80) NOT NULL,
+  status VARCHAR(16) NOT NULL DEFAULT 'pending',
+  version BIGINT NOT NULL DEFAULT 1,
+  applicant_id BIGINT NOT NULL,
+  created_at DATETIME NOT NULL,
+  reviewer_id BIGINT NOT NULL DEFAULT 0,
+  reviewed_at DATETIME NULL,
+  expires_at DATETIME NULL,
+  revoker_id BIGINT NOT NULL DEFAULT 0,
+  revoked_at DATETIME NULL,
+  reason VARCHAR(300) NOT NULL DEFAULT '',
+  KEY idx_owner_status (advertiser_id,status,id),
+  KEY idx_expiry (status,expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

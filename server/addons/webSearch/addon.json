@@ -90,7 +90,7 @@
   "brief": "搜索引擎",
   "description": "搜索引擎",
   "author": "时光网络",
-  "version": "v1.0.4",
+  "version": "v1.0.6",
   "rootPath": "",
   "format": 1,
   "namespace": "hg_websearch_",
@@ -102,7 +102,14 @@
     "hg_websearch_document_content",
     "hg_websearch_document_image",
     "hg_websearch_search_event",
-    "hg_websearch_click_event"
+    "hg_websearch_click_event",
+    "hg_websearch_ad_advertiser",
+    "hg_websearch_ad_application",
+    "hg_websearch_ad_campaign",
+    "hg_websearch_ad_keyword",
+    "hg_websearch_ad_event",
+    "hg_websearch_ad_settings",
+    "hg_websearch_official"
   ],
   "shared": []
 }

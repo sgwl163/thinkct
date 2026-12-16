@@ -96,9 +96,16 @@ var schemaStatements = []string{
 //go:embed upgrade-v1.0.4.sql
 var qualityDDL string
 
-func qualityStatements() []string {
+//go:embed upgrade-v1.0.5.sql
+var adsDDL string
+
+//go:embed upgrade-v1.0.6.sql
+var officialDDL string
+
+func qualityStatements() []string { return splitDDL(qualityDDL) }
+func splitDDL(ddl string) []string {
 	var statements []string
-	for _, sql := range strings.Split(qualityDDL, ";") {
+	for _, sql := range strings.Split(ddl, ";") {
 		if sql = strings.TrimSpace(sql); sql != "" {
 			statements = append(statements, sql)
 		}
@@ -113,7 +120,7 @@ func (m *module) EnsureSchema(ctx context.Context) error {
 	if err := migrateLegacyTableNames(ctx); err != nil {
 		return err
 	}
-	for _, statement := range append(schemaStatements, qualityStatements()...) {
+	for _, statement := range append(append(schemaStatements, qualityStatements()...), append(splitDDL(adsDDL), splitDDL(officialDDL)...)...) {
 		if _, err := g.DB().Exec(ctx, statement); err != nil {
 			return gerror.Wrap(err, "创建 webSearch 插件数据表失败")
 		}
@@ -162,6 +169,14 @@ func migrateLegacyTableNames(ctx context.Context) error {
 
 func (m *module) ValidateSchema(ctx context.Context) error {
 	for table, columns := range map[string][]string{
+		"hg_websearch_official":       {"id", "advertiser_id", "brand", "host", "owner_version", "submitted_version", "parent_id", "method", "evidence_ref", "status", "version", "applicant_id", "created_at", "reviewer_id", "reviewed_at", "expires_at", "revoker_id", "revoked_at", "reason"},
+		"hg_websearch_ad_advertiser":  {"id", "created_at", "updated_at", "brand", "host", "official", "icon_path", "contact_owner", "status", "version"},
+		"hg_websearch_ad_application": {"id", "created_at", "updated_at", "request_id", "receipt", "dedupe", "brand", "website", "contact", "slot", "keywords", "notes", "note", "status", "owner_id", "advertiser_id", "campaign_id", "closed_at", "cleared_at"},
+		"hg_websearch_ad_campaign":    {"id", "created_at", "updated_at", "advertiser_id", "advertiser_version", "slot", "title", "description", "url", "icon_path", "image_path", "priority", "start_at", "end_at", "status", "enabled", "version", "approved_version", "reviewer_id", "reviewed_at", "reason", "asset_hash"},
+		"hg_websearch_ad_keyword":     {"id", "created_at", "updated_at", "campaign_id", "version", "text", "mode", "negative", "priority"},
+		"hg_websearch_ad_settings":    {"id", "options_json", "updated_at"},
+		"hg_websearch_ad_event":       {"brand", "title", "id", "created_at", "delivery_hash", "campaign_id", "advertiser_id", "version", "keyword_id", "slot", "candidate_rank", "organic_rank", "selected", "impression_at", "click_at"},
+
 		"hg_websearch_site":             {"id", "name", "start_url", "allowed_hosts", "status", "max_pages", "max_depth", "request_interval_ms", "include_patterns", "exclude_patterns", "deleted_at"},
 		"hg_websearch_crawl_job":        {"id", "site_id", "status", "processed_count", "indexed_count", "failed_count"},
 		"hg_websearch_frontier":         {"id", "job_id", "site_id", "url", "url_hash", "depth", "status", "attempts", "lease_owner", "lease_until", "next_attempt_at"},
