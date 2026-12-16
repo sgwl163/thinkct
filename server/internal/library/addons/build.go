@@ -59,61 +59,34 @@ func Build(ctx context.Context, option *BuildOption) (err error) {
 	return publishSources(sk.Name, outputs)
 }
 
-// 创建和上传共用来源记录。先写业务文件，最后才接入 Go 注册入口。
-func publishSources(name string, outputs map[string][]byte) (err error) {
+// 创建和上传共用来源记录；生成的文件可覆盖同插件已有版本。
+func publishSources(name string, outputs map[string][]byte) error {
 	roots := sourceRoots(name)
-	for _, path := range append(roots, sourceRecord(name), sourcePending(name)) {
-		if _, e := sourceStat(path); !errors.Is(e, os.ErrNotExist) {
-			if e != nil {
-				return e
-			}
-			return fmt.Errorf("已有插件文件，未覆盖，请手动核对 %s", path)
-		}
+	if _, err := sourceStat(sourcePending(name)); err == nil {
+		return fmt.Errorf("插件正在卸载，无法覆盖源码")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	hashes := sourceHashes{}
-	var created []string
-	defer func() {
-		if err == nil {
-			return
-		}
-		for _, file := range created {
-			if checkSource(file, hashes[file]) == nil {
-				_ = os.Remove(file)
-			}
-		}
-		for _, file := range created {
-			for dir := filepath.ToSlash(filepath.Dir(file)); dir != "."; dir = filepath.ToSlash(filepath.Dir(dir)) {
-				if dir == "addons/modules" {
-					break
-				}
-				if os.Remove(dir) != nil || dir == roots[0] || dir == roots[2] || dir == roots[3] || dir == roots[4] {
-					break
-				}
-			}
-		}
-	}()
 	for file, data := range outputs {
 		hashes[file] = sourceHash(data)
 		if file == roots[1] {
 			continue
 		}
-		if err = createSource(file, data, 0644); err != nil {
+		if err := createSource(file, data, 0644); err != nil {
 			return err
 		}
-		created = append(created, file)
 	}
-	if err = writeSourceRecord(sourceRecord(name), hashes); err != nil {
+	if err := createSource(sourceRecord(name), hashes.bytes(), 0600); err != nil {
 		return err
 	}
-	if err = createSource(roots[1], outputs[roots[1]], 0644); err != nil {
-		_ = os.Remove(sourceRecord(name))
-	}
-	return err
+	return createSource(roots[1], outputs[roots[1]], 0644)
 }
 
 func isDefaultAddonTemplate(templates string) bool {
-	path := filepath.ToSlash(filepath.Clean(templates))
-	return strings.HasSuffix(strings.ToLower(path), "/resource/generate/default/addon")
+	path := strings.ToLower(filepath.ToSlash(filepath.Clean(templates)))
+	defaultPath := "resource/generate/default/addon"
+	return path == defaultPath || strings.HasSuffix(path, "/"+defaultPath)
 }
 
 func addonTemplateDestination(roots []string, rel string) (string, error) {
@@ -150,15 +123,21 @@ func renderSources(sk Skeleton, templates string, public, view bool) (map[string
 	sk.RootPath = ""
 	meta := Manifest{Skeleton: sk, Format: 1, Namespace: "hg_addon_" + strings.ToLower(sk.Name) + "_", Tables: []string{}, Shared: []string{}}
 	if isDefaultAddonTemplate(templates) {
-		meta.Settings = addonsettings.Fields{
-			{Key: "displayTitle", Label: "展示标题", Type: "text", Default: "插件首页", Help: "显示在插件首页的自定义标题"},
-			{Key: "welcomeMessage", Label: "欢迎语", Type: "textarea", Default: "欢迎使用本插件", Help: "显示在插件首页的说明文字"},
-			{Key: "showWelcome", Label: "显示欢迎语", Type: "switch", Default: true},
-			{Key: "showPluginInfo", Label: "显示插件信息", Type: "switch", Default: true},
-			{Key: "showRefreshButton", Label: "显示刷新按钮", Type: "switch", Default: true},
-			{Key: "welcomeType", Label: "欢迎提示类型", Type: "select", Default: "info", Options: []addonsettings.Option{{Label: "信息", Value: "info"}, {Label: "成功", Value: "success"}, {Label: "警告", Value: "warning"}}},
-			{Key: "refreshButtonText", Label: "刷新按钮文字", Type: "text", Default: "刷新信息"},
-			{Key: "footerText", Label: "页脚说明", Type: "textarea", Default: ""},
+		meta.Settings = addonsettings.Settings{
+			{Key: "basic", Name: "基本设置", Fields: addonsettings.Fields{
+				{Key: "displayTitle", Label: "展示标题", Type: "text", Default: "插件首页", Help: "显示在插件首页的自定义标题"},
+				{Key: "showPluginInfo", Label: "显示插件信息", Type: "switch", Default: true},
+				{Key: "footerText", Label: "页脚说明", Type: "textarea", Default: ""},
+			}},
+			{Key: "welcome", Name: "欢迎设置", Fields: addonsettings.Fields{
+				{Key: "welcomeMessage", Label: "欢迎语", Type: "textarea", Default: "欢迎使用本插件", Help: "显示在插件首页的说明文字"},
+				{Key: "showWelcome", Label: "显示欢迎语", Type: "switch", Default: true},
+				{Key: "welcomeType", Label: "欢迎提示类型", Type: "select", Default: "info", Options: []addonsettings.Option{{Label: "信息", Value: "info"}, {Label: "成功", Value: "success"}, {Label: "警告", Value: "warning"}}},
+			}},
+			{Key: "refresh", Name: "刷新设置", Fields: addonsettings.Fields{
+				{Key: "showRefreshButton", Label: "显示刷新按钮", Type: "switch", Default: true},
+				{Key: "refreshButtonText", Label: "刷新按钮文字", Type: "text", Default: "刷新信息"},
+			}},
 		}
 	}
 	if err := meta.Validate(sk.Name); err != nil {

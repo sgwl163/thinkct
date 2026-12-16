@@ -256,7 +256,7 @@ func syncAddonMenus(ctx context.Context, skeleton *addons.Skeleton) error {
 		if root.Title == "" {
 			root.Title = skeleton.Name
 		}
-		if err = insertAddonMenu(ctx, root, menus); err != nil {
+		if err = insertAddonMenu(ctx, skeleton.Name, root, menus); err != nil {
 			return err
 		}
 		menus = append(menus, root)
@@ -305,7 +305,7 @@ func syncAddonMenus(ctx context.Context, skeleton *addons.Skeleton) error {
 				menu.Title = generation.TableComment
 				menu.Permissions = "/" + skeleton.Name + "/" + page.module + "/list"
 			}
-			if err = insertAddonMenu(ctx, menu, menus); err != nil {
+			if err = insertAddonMenu(ctx, skeleton.Name, menu, menus); err != nil {
 				return err
 			}
 			menus = append(menus, menu)
@@ -321,7 +321,7 @@ func syncAddonMenus(ctx context.Context, skeleton *addons.Skeleton) error {
 			}
 			if !exists {
 				button := &entity.AdminMenu{Pid: menu.Id, Name: addonMenuName(skeleton.Name) + "_config_update", Title: skeleton.Label + "配置保存", Type: 3, Permissions: permission, Sort: 10, Status: consts.StatusEnabled}
-				if err = insertAddonMenu(ctx, button, menus); err != nil {
+				if err = insertAddonMenu(ctx, skeleton.Name, button, menus); err != nil {
 					return err
 				}
 				menus = append(menus, button)
@@ -331,16 +331,45 @@ func syncAddonMenus(ctx context.Context, skeleton *addons.Skeleton) error {
 	return nil
 }
 
+// 仅对跨目录重名的新子菜单加包名前缀，保留全局编码和同级路由约束。
+func resolveAddonMenuTitle(addon string, menu *entity.AdminMenu, existing []*entity.AdminMenu) error {
+	qualified := addon + "-" + menu.Title
+	var duplicate bool
+	var occupied *entity.AdminMenu
+	for _, other := range existing {
+		if other.Name == menu.Name {
+			return gerror.Newf("插件菜单编码 %s 已被菜单 %s（ID %d）占用", menu.Name, other.Title, other.Id)
+		}
+		if other.Pid == menu.Pid && menu.Type != 3 && other.Path == menu.Path {
+			return gerror.Newf("插件菜单路由 %s 已被同级菜单 %s（ID %d）占用", menu.Path, other.Title, other.Id)
+		}
+		if other.Title == menu.Title {
+			if other.Pid == menu.Pid || menu.Pid == 0 {
+				return gerror.Newf("插件菜单名称 %s 与已有菜单（ID %d）冲突", menu.Title, other.Id)
+			}
+			duplicate = true
+		}
+		if other.Title == qualified {
+			occupied = other
+		}
+	}
+	if duplicate {
+		if occupied != nil {
+			return gerror.Newf("插件菜单名称 %s 已被占用（ID %d）", qualified, occupied.Id)
+		}
+		menu.Title = qualified
+	}
+	return nil
+}
+
 // insertAddonMenu 复用菜单输入校验和关系树维护；只插入缺失项，不覆盖人工菜单。
-func insertAddonMenu(ctx context.Context, menu *entity.AdminMenu, existing []*entity.AdminMenu) error {
+func insertAddonMenu(ctx context.Context, addon string, menu *entity.AdminMenu, existing []*entity.AdminMenu) error {
+	if err := resolveAddonMenuTitle(addon, menu, existing); err != nil {
+		return err
+	}
 	in := &adminin.MenuEditInp{AdminMenu: *menu}
 	if err := in.Filter(ctx); err != nil {
 		return err
-	}
-	for _, other := range existing {
-		if other.Name == menu.Name || other.Title == menu.Title || (menu.Type != 3 && other.Pid == menu.Pid && other.Path == menu.Path) {
-			return gerror.Newf("插件菜单存在名称、编码或路由冲突，请在菜单管理中核对：%s", menu.Title)
-		}
 	}
 	var err error
 	menu.Pid, menu.Level, menu.Tree, err = hgorm.AutoUpdateTree(ctx, &dao.AdminMenu, 0, menu.Pid)

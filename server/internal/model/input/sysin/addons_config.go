@@ -3,7 +3,6 @@
 // @Copyright  Copyright (c) 2023 HotGo CLI
 // @Author  Ms <133814250@qq.com>
 // @License  https://github.com/bufanyun/hotgo/blob/master/LICENSE
-//
 package sysin
 
 import (
@@ -21,9 +20,10 @@ type AddonsSaveSettingsInp struct {
 }
 
 type AddonsSettingsModel struct {
-	Name   string               `json:"name"`
-	Fields addonsettings.Fields `json:"fields"`
-	Values map[string]any       `json:"values"`
+	Name   string                      `json:"name"`
+	Groups addonsettings.Settings      `json:"groups"`
+	Fields []addonsettings.LegacyField `json:"fields"`
+	Values map[string]any              `json:"values"`
 }
 
 // UpdateAddonsConfigInp 更新指定插件的配置

@@ -12,17 +12,36 @@ export type SettingValue = string | number | boolean;
 
 export interface SettingField {
   key: string;
-  label: string;
+  name: string;
   type: 'text' | 'textarea' | 'number' | 'switch' | 'select';
+  value: SettingValue;
+  required?: boolean;
+  tip?: string;
+  options?: { label: string; value: string }[];
+}
+
+export interface LegacySettingField {
+  key: string;
+  label: string;
+  group?: string;
+  type: SettingField['type'];
   default: SettingValue;
   required?: boolean;
   help?: string;
   options?: { label: string; value: string }[];
 }
 
+export interface SettingGroup {
+  key: string;
+  name: string;
+  tip?: string;
+  fields: SettingField[];
+}
+
 interface AddonSettings {
   name: string;
-  fields: SettingField[];
+  groups?: SettingGroup[];
+  fields: LegacySettingField[];
   values: Record<string, SettingValue>;
 }
 
@@ -66,9 +85,14 @@ export function UnInstall(params) {
   });
 }
 
+export interface RemovalFile {
+  path: string;
+}
+
 interface RemovalPlan {
   digest: string;
   items: string[];
+  files?: RemovalFile[];
 }
 
 interface RemovalInput {

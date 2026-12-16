@@ -62,12 +62,30 @@ export const columns = [
   {
     title: '插件名称',
     key: 'name',
-    minWidth: 170,
+    minWidth: 100,
     render(row) {
       return h('div', [
         h('div', row.label || row.name),
         h(NText, { depth: 3 }, { default: () => row.name }),
       ]);
+    },
+  },
+  {
+    title: '介绍',
+    key: 'brief',
+    minWidth: 400,
+    ellipsis: { tooltip: true },
+    render(row) {
+      return row.brief || '—';
+    },
+  },
+  {
+    title: '作者',
+    key: 'author',
+    width: 120,
+    ellipsis: { tooltip: true },
+    render(row) {
+      return row.author || '—';
     },
   },
   {
@@ -91,7 +109,7 @@ export const columns = [
   {
     title: '插件状态',
     key: 'installStatus',
-    width: 130,
+    width: 180,
     render(row) {
       if (row.pendingBuild) return h(NText, { type: 'warning' }, { default: () => '待编译' });
       const label = statusLabel(row.installStatus);

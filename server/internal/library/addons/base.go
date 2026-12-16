@@ -13,7 +13,7 @@ import (
 
 // Manifest 仅声明资源范围，不等同于本站已确认的归属。
 type Manifest struct {
-	Settings addonsettings.Fields `json:"settings,omitempty"`
+	Settings addonsettings.Settings `json:"settings,omitempty"`
 	Skeleton
 	Format    int      `json:"format"`
 	Namespace string   `json:"namespace"`
@@ -94,10 +94,7 @@ func (b *Base) Manifest() Manifest {
 	m := b.meta
 	m.Tables = append([]string{}, m.Tables...)
 	m.Shared = append([]string{}, m.Shared...)
-	m.Settings = append(addonsettings.Fields(nil), m.Settings...)
-	for i, field := range m.Settings {
-		m.Settings[i].Options = append([]addonsettings.Option(nil), field.Options...)
-	}
+	m.Settings = b.meta.Settings.Clone()
 	return m
 }
 

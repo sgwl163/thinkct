@@ -43,6 +43,10 @@ func removeAddon(ctx context.Context, in *sysin.AddonsRemovalInp, files bool) (*
 			return nil, errors.New("插件已卸载，权限刷新失败，请重启服务")
 		}
 	}
-	notice := "卸载将删除插件源码、配置、菜单及关联角色授权，保留业务表和业务数据"
-	return &sysin.AddonsRemovalModel{Items: append([]string{notice}, p.Items...), Digest: p.Digest}, nil
+	notice := "按清单清理源码、配置、菜单及关联角色授权，保留业务表和业务数据"
+	fileItems := make([]sysin.AddonsRemovalItem, 0, len(p.Files))
+	for _, item := range p.Files {
+		fileItems = append(fileItems, sysin.AddonsRemovalItem{Path: item.Path})
+	}
+	return &sysin.AddonsRemovalModel{Items: append([]string{notice}, p.Items...), Files: fileItems, Digest: p.Digest}, nil
 }

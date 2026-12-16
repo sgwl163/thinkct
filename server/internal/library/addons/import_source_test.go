@@ -16,6 +16,9 @@ func TestImportSource(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.MkdirAll("addons/modules", 0755); err != nil {
+		t.Fatal(err)
+	}
 	files := map[string]string{
 		"server/addons/demo/addon.json":              `{"name":"demo","version":"v1","format":1,"namespace":"hg_demo_"}`,
 		"server/addons/demo/main.go":                 "package demo",
@@ -23,6 +26,8 @@ func TestImportSource(t *testing.T) {
 		"web/src/api/addons/demo/item/index.ts":      "api",
 		"web/src/views/addons/demo/item/index.vue":   "page",
 		"server/resource/addons/demo/public/default": "demo",
+		"server/addons/demo/.env":                    "hidden file",
+		"server/addons/demo/dist/bundle.js":          "built file",
 	}
 	upload := func(badHash bool) error {
 		var buf bytes.Buffer
@@ -83,10 +88,14 @@ func TestImportSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	files["server/addons/demo/main.go"] = "replacement"
-	if upload(false) == nil {
-		t.Fatal("accepted duplicate")
+	files["server/addons/demo/new.data"] = "new file"
+	if err := upload(false); err != nil {
+		t.Fatal("same plugin source should be replaceable:", err)
 	}
-	if data, err := os.ReadFile("addons/demo/main.go"); err != nil || string(data) != "package demo" {
-		t.Fatal("overwritten")
+	if data, err := os.ReadFile("addons/demo/main.go"); err != nil || string(data) != "replacement" {
+		t.Fatal("replacement was not published", err)
+	}
+	if data, err := os.ReadFile("addons/demo/new.data"); err != nil || string(data) != "new file" {
+		t.Fatal("new file was not imported", err)
 	}
 }

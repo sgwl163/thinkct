@@ -18,6 +18,7 @@ type Fields []Field
 type Field struct {
 	Key      string   `json:"key"`
 	Label    string   `json:"label"`
+	Group    string   `json:"group,omitempty"`
 	Type     string   `json:"type"`
 	Default  any      `json:"default"`
 	Required bool     `json:"required,omitempty"`
@@ -56,7 +57,7 @@ func (fs Fields) Validate() error {
 	seen := map[string]bool{"constructor": true, "prototype": true}
 	for _, f := range fs {
 		key := strings.ToLower(f.Key)
-		if !keyPattern.MatchString(f.Key) || seen[key] || !validText(f.Label, 100) || utf8.RuneCountInString(f.Help) > 500 || sensitive.MatchString(f.Key+" "+f.Label) {
+		if !keyPattern.MatchString(f.Key) || seen[key] || !validText(f.Label, 100) || (f.Group != "" && !validText(f.Group, 50)) || utf8.RuneCountInString(f.Help) > 500 || sensitive.MatchString(f.Key+" "+f.Label) {
 			return gerror.New("插件配置标识或说明无效、重复或涉及敏感信息")
 		}
 		seen[key] = true

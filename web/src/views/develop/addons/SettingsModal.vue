@@ -2,35 +2,44 @@
   <n-modal
     show
     preset="card"
-    class="addon-settings"
     :title="`插件配置 · ${name}`"
+    :style="{ width: dialogWidth, maxWidth: '94vw' }"
     :mask-closable="false"
     :closable="!saving"
     :close-on-esc="!saving"
     @update:show="emit('close')"
   >
     <n-spin :show="loading">
-      <n-form :disabled="!canSave || saving" class="settings-fields" @submit.prevent>
-        <n-form-item
-          v-for="field in fields"
-          :key="field.key"
-          :label="field.label"
-          :required="field.required"
-        >
-          <n-switch v-if="field.type === 'switch'" v-model:value="values[field.key] as boolean" />
-          <n-input-number
-            v-else-if="field.type === 'number'"
-            v-model:value="values[field.key] as number"
-            :precision="0"
-          />
-          <n-select
-            v-else-if="field.type === 'select'"
-            v-model:value="values[field.key] as string"
-            :options="field.options"
-          />
-          <n-input v-else v-model:value="values[field.key] as string" :type="field.type" />
-          <template v-if="field.help" #feedback>{{ field.help }}</template>
-        </n-form-item>
+      <n-form
+        :disabled="!canSave || saving"
+        label-placement="left"
+        :label-width="100"
+        class="settings-fields"
+        @submit.prevent
+      >
+        <template v-for="group in groups" :key="group.key">
+          <n-divider title-placement="left">{{ group.name }}</n-divider>
+          <n-form-item
+            v-for="field in group.fields"
+            :key="field.key"
+            :label="field.name"
+            :required="field.required"
+          >
+            <n-switch v-if="field.type === 'switch'" v-model:value="values[field.key] as boolean" />
+            <n-input-number
+              v-else-if="field.type === 'number'"
+              v-model:value="values[field.key] as number"
+              :precision="0"
+            />
+            <n-select
+              v-else-if="field.type === 'select'"
+              v-model:value="values[field.key] as string"
+              :options="field.options"
+            />
+            <n-input v-else v-model:value="values[field.key] as string" :type="field.type" />
+            <template v-if="field.tip" #feedback>{{ field.tip }}</template>
+          </n-form-item>
+        </template>
         <n-empty v-if="!loading && !fields.length" description="暂无配置项" />
       </n-form>
     </n-spin>
@@ -53,25 +62,30 @@
 <script setup lang="ts">
   import { onMounted, ref } from 'vue';
   import { useMessage } from 'naive-ui';
+  import { adaModalWidth } from '@/utils/hotgo';
   import {
     Settings,
     SaveSettings,
-    type SettingField,
+    type SettingGroup,
+    type LegacySettingField,
     type SettingValue,
   } from '@/api/develop/addons';
 
   const props = defineProps<{ name: string; canSave: boolean }>();
+  const dialogWidth = adaModalWidth(640);
   const emit = defineEmits(['close', 'refresh']);
   const message = useMessage();
   const loading = ref(true);
   const saving = ref(false);
-  const fields = ref<SettingField[]>([]);
+  const fields = ref<LegacySettingField[]>([]);
+  const groups = ref<SettingGroup[]>([]);
   const values = ref<Record<string, SettingValue>>({});
 
   onMounted(async () => {
     try {
       const data = await Settings(props.name);
       fields.value = data.fields ?? [];
+      groups.value = data.groups ?? legacyGroups(fields.value);
       values.value = Object.fromEntries(
         fields.value.map((field) => [field.key, data.values?.[field.key] ?? field.default])
       );
@@ -82,6 +96,26 @@
       loading.value = false;
     }
   });
+
+  function legacyGroups(items: LegacySettingField[]): SettingGroup[] {
+    const byName = new Map<string, SettingGroup>();
+    for (const field of items) {
+      const name = field.group?.trim() || '基本设置';
+      const key = `legacy_${name}`;
+      const group = byName.get(key) ?? { key, name, fields: [] };
+      group.fields.push({
+        key: field.key,
+        name: field.label,
+        type: field.type,
+        value: field.default,
+        required: field.required,
+        tip: field.help,
+        options: field.options,
+      });
+      byName.set(key, group);
+    }
+    return [...byName.values()];
+  }
 
   async function save() {
     if (!props.canSave || saving.value || !fields.value.length) return;
@@ -111,9 +145,6 @@
 </script>
 
 <style scoped>
-  .addon-settings {
-    width: min(560px, 94vw);
-  }
   .settings-fields {
     min-height: 80px;
     max-height: 60vh;

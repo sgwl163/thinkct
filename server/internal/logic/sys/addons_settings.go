@@ -22,7 +22,7 @@ const settingsPrefix = "__manifest."
 
 func settingsManifest(name string) (addons.Manifest, error) {
 	m, ok := addons.Inventory(name)
-	if !ok || len(m.Settings) == 0 || m.Validate(name) != nil {
+	if !ok || m.Settings.CountFields() == 0 || m.Validate(name) != nil {
 		return addons.Manifest{}, gerror.New("插件未声明有效的通用配置")
 	}
 	return m, nil
@@ -69,12 +69,12 @@ func (s *sSysAddonsConfig) Settings(ctx context.Context, in *sysin.AddonsSetting
 		return nil, err
 	}
 	stored := make(map[string]string, len(rows))
-	for _, f := range m.Settings {
+	for _, f := range m.Settings.Flatten() {
 		if row := rows[f.Key]; row != nil && row.Type == f.StorageType() {
 			stored[f.Key] = row.Value
 		}
 	}
-	return &sysin.AddonsSettingsModel{Name: m.Name, Fields: m.Settings, Values: m.Settings.Values(stored)}, nil
+	return &sysin.AddonsSettingsModel{Name: m.Name, Groups: m.Settings, Fields: m.Settings.LegacyFields(), Values: m.Settings.Values(stored)}, nil
 }
 
 // GetSettings 插件运行时读取清单声明的有效配置，未设置时使用默认值。
@@ -100,7 +100,7 @@ func (s *sSysAddonsConfig) SaveSettings(ctx context.Context, in *sysin.AddonsSav
 			return err
 		}
 		cols := dao.SysAddonsConfig.Columns()
-		for _, f := range m.Settings {
+		for _, f := range m.Settings.Flatten() {
 			data := g.Map{cols.Name: f.Label, cols.Tip: f.Help, cols.Type: f.StorageType(), cols.Value: addonsettings.Encode(in.Values[f.Key]), cols.DefaultValue: addonsettings.Encode(f.Default)}
 			model := dao.SysAddonsConfig.Ctx(ctx)
 			if row := rows[f.Key]; row != nil {

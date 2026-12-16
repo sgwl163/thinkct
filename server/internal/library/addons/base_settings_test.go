@@ -11,12 +11,13 @@ func TestManifestSettings(t *testing.T) {
 	if len(legacy.Manifest().Settings) != 0 {
 		t.Fatal("unexpected settings for old manifest")
 	}
-	plugin := NewBase("demo", []byte(base+`,"settings":[{"key":"mode","label":"模式","type":"select","default":"a","options":[{"label":"甲","value":"a"}]}]}`), Routes{})
+	plugin := NewBase("demo", []byte(base+`,"settings":[{"key":"general","name":"通用","fields":[{"key":"mode","name":"模式","type":"select","value":"a","options":[{"label":"甲","value":"a"}]}]}]}`), Routes{})
 	m := plugin.Manifest()
-	m.Settings[0].Label = "changed"
-	m.Settings[0].Options[0].Value = "changed"
+	m.Settings[0].Name = "changed"
+	m.Settings[0].Fields[0].Label = "changed"
+	m.Settings[0].Fields[0].Options[0].Value = "changed"
 	fresh := plugin.Manifest()
-	if fresh.Settings[0].Label != "模式" || fresh.Validate("demo") != nil {
+	if fresh.Settings[0].Name != "通用" || fresh.Settings[0].Fields[0].Label != "模式" || fresh.Validate("demo") != nil {
 		t.Fatal("caller changed registered settings")
 	}
 	var bad Manifest

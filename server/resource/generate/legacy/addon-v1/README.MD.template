@@ -1,0 +1,7 @@
+# @{.name}
+
+`addon.json` 是插件清单，修改后需重新编译。按需声明 `settings`，由后台统一渲染设置表单。
+
+使用代码生成器的插件模板添加业务模块。`logic/logic.go` 由服务生成器维护，`router/genrouter` 注册生成的后台路由。手写路由可在 `main.go` 的 `Bind` 中追加。
+
+有独立表时，在 `schema.go` 的 `EnsureSchema` 中按最新结构补齐缺表。字段或索引有变化时，在 `upgrade.go` 实现 `func (m *module) Upgrades() []addons.UpgradeStep`，按版本递增声明可重复执行的步骤。可在 `ValidateSchema` 中检查最终结构。仅修改业务代码时无需增加升级文件。

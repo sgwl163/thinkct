@@ -52,8 +52,6 @@ func (m Manifest) SourceScope(name string) string {
 	return scope
 }
 
-const sourceTypes = " .go .vue .ts .tsx .js .jsx .css .scss .less .html .tpl .tmpl .template .md .svg .png .jpg .jpeg .gif .webp .ico .woff .woff2 "
-
 // PackSource exports current development files, never the deletion ledger or database rows.
 func PackSource(name string) ([]byte, error) {
 	m, ok := Inventory(name)
@@ -120,19 +118,9 @@ func PackSource(name string) ([]byte, error) {
 			if d.Type()&os.ModeSymlink != 0 {
 				return errors.New("插件源码不能包含链接")
 			}
-			if strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || d.Name() == "dist" {
-				if d.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			}
 			if d.IsDir() {
 				_, err = sourceStat(file)
 				return err
-			}
-			ext := strings.ToLower(filepath.Ext(file))
-			if filepath.ToSlash(file) != roots[0]+"/addon.json" && filepath.ToSlash(file) != roots[4]+"/public/default" && (ext == "" || !strings.Contains(sourceTypes, " "+ext+" ")) {
-				return fmt.Errorf("请移出非源码文件再打包: %s", file)
 			}
 			return add(file)
 		})

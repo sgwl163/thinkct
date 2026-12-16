@@ -12,15 +12,10 @@ import (
 	"strings"
 )
 
-// 只允许本插件的独立目录。旧包中的宿主模型需人工合入。
+// 只允许导入当前插件的源码目录，不限制普通文件扩展名。
 func importPath(entry string, roots []string) (string, error) {
 	if len(entry) > 512 || !fs.ValidPath(entry) || strings.ContainsAny(entry, `\:`) || !filepath.IsLocal(entry) {
 		return "", errors.New("源码路径无效")
-	}
-	for _, part := range strings.Split(entry, "/") {
-		if strings.HasPrefix(part, ".") || strings.TrimRight(part, ". ") != part || part == "node_modules" || part == "dist" {
-			return "", errors.New("源码路径无效")
-		}
 	}
 	for i, root := range roots {
 		prefix := path.Join("server", root)
@@ -31,10 +26,7 @@ func importPath(entry string, roots []string) (string, error) {
 			continue
 		}
 		if rest, ok := strings.CutPrefix(entry, prefix+"/"); ok {
-			ext := strings.ToLower(path.Ext(rest))
-			if (i == 0 && rest == "addon.json") || (i == 4 && rest == "public/default") || (ext != "" && strings.Contains(sourceTypes, " "+ext+" ")) {
-				return root + "/" + rest, nil
-			}
+			return root + "/" + rest, nil
 		}
 	}
 	return "", fmt.Errorf("文件不在插件独立源码范围内，请手动合入：%s", entry)
@@ -44,9 +36,6 @@ func importPath(entry string, roots []string) (string, error) {
 func (a SourceArchive) Import() error {
 	if sourceName(a.Name) != nil || !a.Independent(a.Name) || len(a.hashes)+1 != len(a.files) {
 		return errors.New("请上传完整的独立插件源码包")
-	}
-	if _, ok := LookupModule(a.Name); ok {
-		return errors.New("已有同名插件，请手动核对版本")
 	}
 	for _, file := range []string{"go.mod", "../web/package.json"} {
 		if info, err := sourceStat(file); err != nil || !info.Mode().IsRegular() {

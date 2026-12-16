@@ -1,0 +1,17 @@
+package admin
+
+import (
+	"context"
+
+	"hotgo/addons/@{.name}/api/admin/index"
+	"hotgo/addons/@{.name}/service"
+)
+
+var Index = cIndex{}
+type cIndex struct{}
+
+func (c *cIndex) Test(ctx context.Context, req *index.TestReq) (*index.TestRes, error) {
+	data, err := service.SysIndex().Test(ctx, &req.IndexTestInp)
+	if err != nil { return nil, err }
+	return &index.TestRes{IndexTestModel: data}, nil
+}

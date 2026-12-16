@@ -113,7 +113,16 @@ func PrepareInstall(ctx context.Context, c *sql.Conn, name string) (*addons.Mani
 	if err != nil {
 		return nil, nil, err
 	}
-	if id != 0 {
+	if id != 0 && status == consts.AddonsInstallStatusDeleted {
+		if _, ready := addons.RebuiltSource(name); !ready {
+			return nil, nil, errors.New("请核对同名插件源码并重新编译启动服务后安装")
+		}
+		if err = transition(ctx, c, id, status, consts.AddonsInstallStatusNo, m.Version); err != nil {
+			return nil, nil, err
+		}
+		status = consts.AddonsInstallStatusNo
+	}
+	if id != 0 && status != consts.AddonsInstallStatusNo {
 		if status != consts.AddonsInstallStatusPurged {
 			return nil, nil, nil
 		}

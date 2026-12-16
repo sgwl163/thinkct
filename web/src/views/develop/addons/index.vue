@@ -9,7 +9,7 @@
       />
 
       <BasicTable
-        :columns="columns"
+        :columns="tableColumns"
         :request="loadDataTable"
         :row-key="(row) => row.name"
         ref="actionRef"
@@ -55,14 +55,12 @@
       >
         <n-space vertical v-if="removal">
           <n-alert type="error" :show-icon="false">
-            请核对以下清单。{{
-              removal.action === 'delete'
-                ? '删除源码后需重新构建并部署，插件表和数据会保留。'
-                : '卸载会删除插件源码、配置、菜单及关联授权，插件表和业务数据会保留。'
-            }}
+            卸载将删除该插件的全部源码，包括新增和修改过的文件。请先确认已停止插件实例和后台工作进程。
           </n-alert>
+          <div>即将删除 {{ removal.files.length }} 个插件源码文件。</div>
           <n-scrollbar class="removal-items">
             <div v-for="(item, index) in removal.items" :key="index">{{ item }}</div>
+            <div v-for="file in removal.files" :key="file.path">{{ file.path }}</div>
           </n-scrollbar>
           <n-checkbox v-model:checked="stopped" :disabled="removing">
             我确认所有实例和后台工作进程（workers）均已停止
@@ -160,7 +158,7 @@
 
 <script lang="ts" setup>
   import { computed, h, onMounted, reactive, ref } from 'vue';
-  import { NIcon, useMessage, useDialog } from 'naive-ui';
+  import { NIcon, NSwitch, useMessage, useDialog } from 'naive-ui';
   import { BasicTable, TableAction } from '@/components/Table';
   import { BasicForm, useForm } from '@/components/Form/index';
   import {
@@ -185,6 +183,7 @@
   import SettingsModal from './SettingsModal.vue';
 
   const settingsName = ref('');
+  const statusLoading = ref(new Set<string>());
   const permissions = ref<string[]>([]);
   const zipInput = ref<HTMLInputElement>();
   const uploading = ref(false);
@@ -203,8 +202,44 @@
     return adaModalWidth();
   });
 
+  const tableColumns = computed(() =>
+    columns.map((column) =>
+      column.key === 'installStatus'
+        ? {
+            ...column,
+            render(record) {
+              const status = record.installStatus;
+              if (status === 1 || status === 3) {
+                const enabled = status === 1;
+                const can = (action: string) => permissions.value.includes(`/addons/${action}`);
+                return h(NSwitch, {
+                  value: enabled,
+                  loading: statusLoading.value.has(record.name),
+                  disabled:
+                    statusLoading.value.has(record.name) || !can(enabled ? 'uninstall' : 'install'),
+                  'aria-label': enabled ? '停用插件' : '启用插件',
+                  onUpdateValue: (value: boolean) => {
+                    if (value === enabled || statusLoading.value.has(record.name)) return;
+                    statusLoading.value.add(record.name);
+                    confirmAction(
+                      record,
+                      value ? '启用' : '停用',
+                      value ? Install : UnInstall,
+                      value ? '' : '停用会保留插件数据。',
+                      () => statusLoading.value.delete(record.name)
+                    );
+                  },
+                });
+              }
+              return column.render(record);
+            },
+          }
+        : column
+    )
+  );
+
   const actionColumn = reactive({
-    width: 300,
+    width: 380,
     title: '操作',
     key: 'action',
     fixed: 'right',
@@ -233,14 +268,8 @@
         {
           label: installLabel,
           type: 'success',
-          ifShow: can('install') && ([2, 4].includes(status) || (status === 3 && sameVersion)),
+          ifShow: can('install') && [2, 4].includes(status),
           onClick: () => confirmAction(record, installLabel, Install),
-        },
-        {
-          label: '停用',
-          type: 'warning',
-          ifShow: status === 1 && can('uninstall'),
-          onClick: () => confirmAction(record, '停用', UnInstall, '停用会保留插件数据。'),
         },
         {
           label: upgradeLabel,
@@ -255,6 +284,14 @@
               Upgrade,
               `${installVersion} → ${version}。请先停止旧实例并备份数据，升级后保留启停状态。`
             ),
+        },
+        {
+          label: '卸载',
+          type: 'error',
+          disabled: status !== 3,
+          title: status !== 3 ? '请先停用插件后再卸载' : undefined,
+          ifShow: can('purge') && [1, 3].includes(status),
+          onClick: () => previewRemoval(name, 'purge'),
         },
         {
           label: '重试卸载',
@@ -281,12 +318,6 @@
           label: '打包源码',
           ifShow: !!sourceScope?.trim() && can('packSource'),
           run: () => handlePack(name),
-        },
-        {
-          key: 'purge',
-          label: '卸载插件',
-          ifShow: status === 3 && can('purge'),
-          run: () => previewRemoval(name, 'purge'),
         },
         {
           key: 'delete',
@@ -369,7 +400,13 @@
     }
   }
 
-  function confirmAction(record: Recordable, action: string, request: typeof Install, note = '') {
+  function confirmAction(
+    record: Recordable,
+    action: string,
+    request: typeof Install,
+    note = '',
+    onFinish?: () => void
+  ) {
     const prompt = dialog.warning({
       title: `${action} · ${record.label || record.name}`,
       content: `${note}完成后请重启服务。`,
@@ -384,7 +421,9 @@
             const isAddonRoute = (route) => {
               const name = String(route.name || '');
               const prefix = `addons_${record.name}`;
-              return name === prefix || name.startsWith(`${prefix}_`) || name.startsWith(`${prefix}/`);
+              return (
+                name === prefix || name.startsWith(`${prefix}_`) || name.startsWith(`${prefix}/`)
+              );
             };
             const fromAddon = initialRoute.matched.some(isAddonRoute);
             if (action === '启用') {
@@ -424,9 +463,12 @@
           // 由 HTTP 客户端提示错误，刷新后按最新状态重试。
         } finally {
           prompt.loading = false;
+          onFinish?.();
           reloadTable();
         }
       },
+      onNegativeClick: () => onFinish?.(),
+      onClose: () => onFinish?.(),
     });
   }
 
@@ -437,15 +479,19 @@
     name: string;
     digest: string;
     items: string[];
+    files: { path: string }[];
   } | null>(null);
   const removing = ref(false);
   const stopped = ref(false);
-
   async function previewRemoval(name: string, action: RemovalAction) {
     if (removing.value || removal.value) return;
     removing.value = true;
     try {
-      const { digest, items } = await removalActions[action]({
+      const {
+        digest,
+        items,
+        files = [],
+      } = await removalActions[action]({
         name,
         digest: '',
         confirmed: false,
@@ -455,7 +501,13 @@
         return;
       }
       stopped.value = false;
-      removal.value = { action, name, digest, items };
+      removal.value = {
+        action,
+        name,
+        digest,
+        items,
+        files,
+      };
     } catch {
       reloadTable();
     } finally {
@@ -468,11 +520,15 @@
     const { action, name, digest } = removal.value;
     removing.value = true;
     try {
-      await removalActions[action]({ name, digest, confirmed: true });
+      await removalActions[action]({
+        name,
+        digest,
+        confirmed: true,
+      });
       message.success(
         action === 'purge'
-          ? '插件已卸载，源码已删除，插件表和业务数据已保留'
-          : '源码已删除，插件表和数据已保留，请重新构建并部署'
+          ? '插件已卸载，插件源码已删除，插件表和业务数据已保留'
+          : '插件源码已删除，请重新构建并部署'
       );
     } catch {
       // HTTP 客户端显示错误，重试时必须重新预览。

@@ -55,17 +55,27 @@ func (s *sSysAddons) List(ctx context.Context, in *sysin.AddonsListInp) (list []
 	_, perPage, offset := form.CalPage(in.Page, in.PerPage)
 	isMySQL := g.DB().GetConfig().Type == "mysql"
 	for i, skeleton := range sks {
+		status, version := consts.AddonsInstallStatusNo, "v0.0.0"
+		pendingBuild := i < len(pending)
+		if pendingBuild {
+			status, version = 0, ""
+		} else if install := byName[skeleton.Name]; install != nil {
+			status, version = install.Status, install.Version
+			if status == consts.AddonsInstallStatusDeleted {
+				if rebuilt, ready := addons.RebuiltSource(skeleton.Name); rebuilt != nil {
+					skeleton = rebuilt
+					status, version = consts.AddonsInstallStatusNo, "v0.0.0"
+					if !ready {
+						pendingBuild, status, version = true, 0, ""
+					}
+				}
+			}
+		}
 		if in.Group > 0 && skeleton.Group != in.Group {
 			continue
 		}
 		if in.Name != "" && skeleton.Label != in.Name && skeleton.Name != in.Name {
 			continue
-		}
-		status, version := consts.AddonsInstallStatusNo, "v0.0.0"
-		if i < len(pending) {
-			status, version = 0, ""
-		} else if install := byName[skeleton.Name]; install != nil {
-			status, version = install.Status, install.Version
 		}
 		if in.Status > 0 && status != in.Status {
 			continue
@@ -76,7 +86,7 @@ func (s *sSysAddons) List(ctx context.Context, in *sysin.AddonsListInp) (list []
 		}
 
 		// 只为当前页计算升级和配置入口。
-		row := &sysin.AddonsListModel{PendingBuild: i < len(pending)}
+		row := &sysin.AddonsListModel{PendingBuild: pendingBuild}
 		row.Skeleton, row.InstallStatus, row.InstallVersion = *skeleton, status, version
 		if isMySQL && (status == consts.AddonsInstallStatusOk || status == consts.AddonsInstallStatusUn || status == consts.AddonsInstallStatusUpgrading) {
 			_, planErr := addons.UpgradePlan(skeleton.GetModule(), version)
@@ -89,7 +99,7 @@ func (s *sSysAddons) List(ctx context.Context, in *sysin.AddonsListInp) (list []
 		if !row.PendingBuild && row.InstallStatus != consts.AddonsInstallStatusDeletePartial && row.InstallStatus != consts.AddonsInstallStatusDeleted {
 			if manifest, ok := addons.Inventory(skeleton.Name); ok {
 				row.SourceScope = manifest.SourceScope(skeleton.Name)
-				row.HasSettings = status == consts.AddonsInstallStatusOk && version == skeleton.Version && len(manifest.Settings) > 0 && (row.SourceScope != "" || manifest.Validate(skeleton.Name) == nil)
+				row.HasSettings = status == consts.AddonsInstallStatusOk && version == skeleton.Version && manifest.Settings.CountFields() > 0 && (row.SourceScope != "" || manifest.Validate(skeleton.Name) == nil)
 			}
 		}
 		row.GroupName = dict.GetOptionLabel(consts.AddonsGroupOptions, row.Skeleton.Group)
@@ -114,12 +124,18 @@ func (s *sSysAddons) PackSource(ctx context.Context, name string) ([]byte, error
 	defer lock.Close()
 
 	cols := dao.SysAddonsInstall.Columns()
-	count, err := dao.SysAddonsInstall.Ctx(ctx).Where(cols.Name, name).
-		WhereIn(cols.Status, []int{consts.AddonsInstallStatusDeletePartial, consts.AddonsInstallStatusDeleted}).Count()
+	var blocked []*entity.SysAddonsInstall
+	err = dao.SysAddonsInstall.Ctx(ctx).Where(cols.Name, name).
+		WhereIn(cols.Status, []int{consts.AddonsInstallStatusDeletePartial, consts.AddonsInstallStatusDeleted}).Scan(&blocked)
 	if err != nil {
 		return nil, gerror.Wrap(err, "读取插件状态失败")
 	}
-	if count > 0 {
+	if len(blocked) == 1 && blocked[0].Status == consts.AddonsInstallStatusDeleted && blocked[0].Name == name {
+		if _, ready := addons.RebuiltSource(name); ready {
+			return addons.PackSource(name)
+		}
+	}
+	if len(blocked) > 0 {
 		return nil, gerror.New("插件正在删除或已删除，无法打包源码")
 	}
 	return addons.PackSource(name)
@@ -147,21 +163,7 @@ func (s *sSysAddons) Build(ctx context.Context, in *sysin.AddonsBuildInp) (err e
 	option.Config = config.Addon
 	option.Skeleton = in.Skeleton
 	option.Extend = in.Extend
-	if err = addons.Build(ctx, option); err != nil {
-		return err
-	}
-
-	// Rebuilding a deleted addon makes its retained installation row installable.
-	cols := dao.SysAddonsInstall.Columns()
-	_, err = dao.SysAddonsInstall.Ctx(ctx).
-		Where(cols.Name, in.Skeleton.Name).
-		Where(cols.Status, consts.AddonsInstallStatusDeleted).
-		Data(g.Map{cols.Status: consts.AddonsInstallStatusNo, cols.Version: in.Skeleton.Version}).
-		Update()
-	if err != nil {
-		return gerror.Wrap(err, "插件源码已生成，但安装状态恢复失败，请刷新列表或重试")
-	}
-	return nil
+	return addons.Build(ctx, option)
 }
 
 // Install 安装模块

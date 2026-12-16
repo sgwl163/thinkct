@@ -69,12 +69,17 @@ type AddonsUnInstallInp struct {
 type AddonsRemovalInp struct {
 	Name      string `json:"name" v:"required#插件名称不能为空"`
 	Digest    string `json:"digest" dc:"留空预览，执行时提交预览摘要"`
-	Confirmed bool   `json:"confirmed" dc:"已确认操作不可逆且所有实例及工作进程已停止"`
+	Confirmed bool   `json:"confirmed" dc:"已确认执行预览中的操作"`
+}
+
+type AddonsRemovalItem struct {
+	Path string `json:"path"`
 }
 
 type AddonsRemovalModel struct {
-	Digest string   `json:"digest"`
-	Items  []string `json:"items"`
+	Digest string              `json:"digest"`
+	Items  []string            `json:"items"`
+	Files  []AddonsRemovalItem `json:"files,omitempty"`
 }
 
 type AddonsUploadModel struct {

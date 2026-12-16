@@ -17,6 +17,9 @@ func sourceWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir("server")
+	if err := os.MkdirAll("addons/modules", 0755); err != nil {
+		t.Fatal(err)
+	}
 	old := cacheResourcePath
 	cacheResourcePath = "resource"
 	t.Cleanup(func() { cacheResourcePath = old })
@@ -32,27 +35,70 @@ func sourceFixture(t *testing.T) string {
 	if err := Build(t.Context(), &BuildOption{Skeleton: Skeleton{Name: "demo", Version: "1"}, Config: &model.BuildAddonConfig{SrcPath: templates}}); err != nil {
 		t.Fatal(err)
 	}
-	paths, digest, err := SourcePlan("demo")
+	paths, _, err := SourcePlan("demo")
 	if err != nil || len(paths) != 3 {
 		t.Fatal(paths, err)
 	}
-	return digest
+	plan, err := RemovalSourcePlan("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plan.Digest
 }
+func TestRebuiltSource(t *testing.T) {
+	sourceFixture(t)
+	data, err := os.ReadFile("addons/demo/addon.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled := NewBase("demo", data, Routes{}).Manifest()
+	compiled.RootPath = GetModulePath("demo")
+	plan, err := RemovalSourcePlan("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveSources("demo", plan.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if sk, ready := RebuiltSource("demo"); sk != nil || ready {
+		t.Fatal("deleted sources reported as rebuilt")
+	}
+	if err := Build(t.Context(), &BuildOption{Skeleton: Skeleton{Name: "demo", Version: "1"}, Config: &model.BuildAddonConfig{SrcPath: "resource/generate/default/addon"}}); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := os.Stat("addons/modules/demo.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sk, ready := rebuiltSource("demo", compiled, reg.ModTime()); sk == nil || ready {
+		t.Fatal("expected pending build")
+	}
+	built := reg.ModTime().Add(1)
+	if sk, ready := rebuiltSource("demo", compiled, built); sk == nil || !ready {
+		t.Fatal("same-version rebuild not installable")
+	}
+	compiled.Label = "old label"
+	if _, ready := rebuiltSource("demo", compiled, built); ready {
+		t.Fatal("stale manifest accepted")
+	}
+}
+
 func TestSourceResume(t *testing.T) {
-	digest := sourceFixture(t)
-	if RemoveSources("demo", "wrong") == nil {
+	sourceFixture(t)
+	if err := os.WriteFile("addons/demo/extra.txt", []byte("new"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := RemovalSourcePlan("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := StageSourceDeletion("demo", "wrong"); err == nil {
 		t.Fatal("accepted wrong digest")
 	}
-	if err := os.Rename(sourceRecord("demo"), sourcePending("demo")); err != nil {
-		t.Fatal(err)
+	if err := StageSourceDeletion("demo", plan.Digest); err != nil {
+		t.Fatal("remove all plugin files:", err)
 	}
-	if err := os.Remove("addons/modules/demo.go"); err != nil {
-		t.Fatal(err)
-	}
-	if _, d, err := SourcePlan("demo"); err != nil || d != digest {
-		t.Fatal(d, err)
-	}
-	if err := RemoveSources("demo", digest); err != nil {
+	if err := FinishSourceDeletion("demo", plan.Digest); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range append(sourceRoots("demo"), sourcePending("demo")) {
@@ -62,11 +108,18 @@ func TestSourceResume(t *testing.T) {
 	}
 }
 func TestSourceLegacy(t *testing.T) {
-	digest := sourceFixture(t)
+	sourceFixture(t)
 	if err := os.Remove(sourceRecord("demo")); err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveSources("demo", digest); err != nil {
+	plan, err := RemovalSourcePlan("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := StageSourceDeletion("demo", plan.Digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := FinishSourceDeletion("demo", plan.Digest); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -104,46 +157,76 @@ func TestSourceLegacyDefaultV1(t *testing.T) {
 	if err := os.Remove(sourceRecord("legacyFixture")); err != nil {
 		t.Fatal(err)
 	}
-	paths, digest, err := SourcePlan("legacyFixture")
+	paths, _, err := SourcePlan("legacyFixture")
 	if err != nil || len(paths) != 6 {
 		t.Fatalf("legacy source plan: %v, %v", paths, err)
 	}
-	if err := RemoveSources("legacyFixture", digest); err != nil {
+	plan, err := RemovalSourcePlan("legacyFixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveSources("legacyFixture", plan.Digest); err != nil {
 		t.Fatal(err)
 	}
 }
-func TestSourceGuard(t *testing.T) {
-	for path, data := range map[string]string{
-		"../web/src/api/addons/shared.ts": "import './demo/config'",
-		"addons/" + "demo/main.go":        "changed", "addons/" + "demo/extra": "mine", "other.go": "package main\nimport _ `hotgo/addons/" + "demo/sub`", "../web/src/shared.ts": "import '@/api/addons/" + "demo/config'"} {
-		t.Run(path, func(t *testing.T) {
-			digest := sourceFixture(t)
-			if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-				t.Fatal(err)
+func TestSourceRemovalDeletesChangedAndUnowned(t *testing.T) {
+	sourceFixture(t)
+	modifiedPath := "addons/demo/main.go"
+	unownedPath := "addons/demo/custom.txt"
+	if err := os.WriteFile(modifiedPath, []byte("customized"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unownedPath, []byte("keep"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := RemovalSourcePlan("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Items) < 2 {
+		t.Fatalf("plugin files missing from preview: %#v", plan.Items)
+	}
+	for _, path := range []string{modifiedPath, unownedPath} {
+		found := false
+		for _, item := range plan.Items {
+			if item.Path == path {
+				found = true
 			}
-			if err := os.WriteFile(path, []byte(data), 0644); err != nil {
-				t.Fatal(err)
-			}
-			if RemoveSources("demo", digest) == nil {
-				t.Fatal("removed unsafe sources")
-			}
-			if _, err := os.Stat("addons/modules/demo.go"); err != nil {
-				t.Fatal(err)
-			}
-		})
+		}
+		if !found {
+			t.Fatalf("plugin file missing from removal preview: %s", path)
+		}
+	}
+	if err := StageSourceDeletion("demo", plan.Digest); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{modifiedPath, unownedPath} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("plugin file still exists %s: %v", path, err)
+		}
+	}
+	if err := FinishSourceDeletion("demo", plan.Digest); err != nil {
+		t.Fatal(err)
 	}
 }
 func TestSourceLinks(t *testing.T) {
-	digest := sourceFixture(t)
+	sourceFixture(t)
 	if err := os.Link("addons/"+"demo/main.go", "other"); err != nil {
 		t.Fatal(err)
 	}
-	if RemoveSources("demo", digest) == nil {
-		t.Fatal("accepted hard link")
+	plan, err := RemovalSourcePlan("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveSources("demo", plan.Digest); err != nil {
+		t.Fatal("plugin removal failed:", err)
+	}
+	if _, err := os.Stat("other"); err != nil {
+		t.Fatal("outside hard link should remain:", err)
 	}
 }
 
-func recordedWebFixture(t *testing.T) string {
+func recordedWebFixture(t *testing.T) {
 	t.Helper()
 	sourceFixture(t)
 	hashes, _, err := inspectSources("demo")
@@ -161,22 +244,25 @@ func recordedWebFixture(t *testing.T) string {
 	if err := os.WriteFile(sourceRecord("demo"), hashes.bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	paths, digest, err := SourcePlan("demo")
+	paths, _, err := SourcePlan("demo")
 	if err != nil || len(paths) != 6 {
 		t.Fatal(paths, err)
 	}
-	return digest
 }
 
 func TestSourceRecordedWeb(t *testing.T) {
-	digest := recordedWebFixture(t)
-	if err := RemoveSources("demo", digest); err != nil {
+	recordedWebFixture(t)
+	plan, err := RemovalSourcePlan("demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveSources("demo", plan.Digest); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestSourceDirectoryLink(t *testing.T) {
-	digest := recordedWebFixture(t)
+	recordedWebFixture(t)
 	path := "../web/src/api/addons"
 	if err := os.Rename(path, "saved"); err != nil {
 		t.Fatal(err)
@@ -193,25 +279,23 @@ func TestSourceDirectoryLink(t *testing.T) {
 			t.Fatalf("junction: %v %s", e, out)
 		}
 	}
-	if RemoveSources("demo", digest) == nil {
-		t.Fatal("accepted linked ancestor")
+	if _, err := RemovalSourcePlan("demo"); err == nil {
+		t.Fatal("accepted linked source directory")
 	}
 	if _, err := os.Stat("saved/demo/config/index.ts"); err != nil {
 		t.Fatal(err)
 	}
 }
 func TestSourceLastModule(t *testing.T) {
-	digest := sourceFixture(t)
+	sourceFixture(t)
 	if err := os.WriteFile("main.go", []byte("package main; import _ `hotgo/addons/modules`"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if RemoveSources("demo", digest) == nil {
-		t.Fatal("removed last module")
-	}
-	if err := os.WriteFile("addons/modules/doc.go", []byte("package modules"), 0644); err != nil {
+	plan, err := RemovalSourcePlan("demo")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := RemoveSources("demo", digest); err != nil {
-		t.Fatal(err)
+	if err := RemoveSources("demo", plan.Digest); err != nil {
+		t.Fatal("plugin removal failed:", err)
 	}
 }

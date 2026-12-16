@@ -1,0 +1,13 @@
+package @{.name}
+
+import "hotgo/internal/library/addons"
+
+func init() {
+	addons.RegisterMenu("@{.name}", addons.MenuDeclaration{
+		RootTitle: "@{.name}",
+		Pages: []addons.MenuPage{
+			{Name: "home", Title: "插件首页", LegacyComponents: []string{"/addons/@{.name}/home/index"}, Operations: []string{"list"}},
+			{Name: "config", Title: "插件配置", LegacyComponents: []string{"/addons/@{.name}/config/index"}, Operations: []string{"list", "update"}},
+		},
+	})
+}

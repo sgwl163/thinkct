@@ -14,6 +14,7 @@ import (
 
 type Removal struct {
 	Items  []string
+	Files  []addons.SourceRemovalItem
 	Digest string
 }
 
@@ -69,21 +70,21 @@ func Remove(ctx context.Context, db *sql.DB, name, digest string, deleteFiles bo
 	if err != nil {
 		return nil, err
 	}
-	var filesDigest string
+	var filesPlan addons.SourceRemovalPlan
 	var configs []int64
 	if deleteFiles {
-		files, key, e := addons.SourcePlan(name)
-		if e != nil {
-			return nil, fmt.Errorf("无法核实源码，保留所有文件: %w", e)
+		filesPlan, err = addons.RemovalSourcePlan(name)
+		if err != nil {
+			return nil, fmt.Errorf("无法生成源码清理预览: %w", err)
 		}
-		filesDigest = key
-		plan.Items = append(plan.Items, files...)
+		plan.Files = filesPlan.Items
 		configs, err = queryIDs(ctx, tx, `SELECT id FROM hg_sys_addons_config WHERE BINARY addon_name=? ORDER BY id FOR UPDATE`, name)
 		if err != nil {
 			return nil, err
 		}
 		plan.Items = append(plan.Items, fmt.Sprintf("插件配置 %d 条及资源归属记录", len(configs)))
 	}
+	filesDigest := filesPlan.Digest
 	plan.Digest = fingerprint([]any{id, status, o, plan.Items, filesDigest, configs, roles})
 	if digest == "" {
 		return plan, nil
@@ -106,7 +107,7 @@ func Remove(ctx context.Context, db *sql.DB, name, digest string, deleteFiles bo
 				return nil, err
 			}
 		}
-		if err = addons.StageSourceDeletion(name, filesDigest); err != nil {
+		if err = addons.StageSourceDeletion(name, filesPlan.Digest); err != nil {
 			return nil, err
 		}
 		for _, cid := range configs {

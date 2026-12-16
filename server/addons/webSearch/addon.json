@@ -1,0 +1,108 @@
+{
+  "settings": [
+    {
+      "key": "basic",
+      "name": "基本设置",
+      "fields": [
+        {
+          "key": "displayTitle",
+          "name": "展示标题",
+          "type": "text",
+          "value": "插件首页",
+          "tip": "显示在插件首页的自定义标题"
+        },
+        {
+          "key": "showPluginInfo",
+          "name": "显示插件信息",
+          "type": "switch",
+          "value": true
+        },
+        {
+          "key": "footerText",
+          "name": "页脚说明",
+          "type": "textarea",
+          "value": ""
+        }
+      ]
+    },
+    {
+      "key": "welcome",
+      "name": "欢迎设置",
+      "fields": [
+        {
+          "key": "welcomeMessage",
+          "name": "欢迎语",
+          "type": "textarea",
+          "value": "欢迎使用本插件",
+          "tip": "显示在插件首页的说明文字"
+        },
+        {
+          "key": "showWelcome",
+          "name": "显示欢迎语",
+          "type": "switch",
+          "value": true
+        },
+        {
+          "key": "welcomeType",
+          "name": "欢迎提示类型",
+          "type": "select",
+          "value": "info",
+          "options": [
+            {
+              "label": "信息",
+              "value": "info"
+            },
+            {
+              "label": "成功",
+              "value": "success"
+            },
+            {
+              "label": "警告",
+              "value": "warning"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "key": "refresh",
+      "name": "刷新设置",
+      "fields": [
+        {
+          "key": "showRefreshButton",
+          "name": "显示刷新按钮",
+          "type": "switch",
+          "value": true
+        },
+        {
+          "key": "refreshButtonText",
+          "name": "刷新按钮文字",
+          "type": "text",
+          "value": "刷新信息"
+        }
+      ]
+    }
+  ],
+  "label": "搜索引擎",
+  "name": "webSearch",
+  "group": 1,
+  "logo": "",
+  "brief": "搜索引擎",
+  "description": "搜索引擎",
+  "author": "时光网络",
+  "version": "v1.0.4",
+  "rootPath": "",
+  "format": 1,
+  "namespace": "hg_websearch_",
+  "tables": [
+    "hg_websearch_site",
+    "hg_websearch_crawl_job",
+    "hg_websearch_frontier",
+    "hg_websearch_document",
+    "hg_websearch_document_content",
+    "hg_websearch_document_image",
+    "hg_websearch_search_event",
+    "hg_websearch_click_event"
+  ],
+  "shared": []
+}

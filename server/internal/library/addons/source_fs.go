@@ -34,7 +34,7 @@ func statAbsolute(path string) (os.FileInfo, error) {
 func readSource(path string) ([]byte, error) {
 	return readSourceLimited(path, -1)
 }
-func readSourceLimited(path string, limit int64) ([]byte, error) {
+func openSourceFile(path string) (*os.File, error) {
 	info, err := sourceStat(path)
 	if err != nil {
 		return nil, err
@@ -46,14 +46,24 @@ func readSourceLimited(path string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	current, err := f.Stat()
 	if err != nil {
+		f.Close()
 		return nil, err
 	}
 	if !os.SameFile(info, current) || !singleSourceLink(f, current) {
+		f.Close()
 		return nil, fmt.Errorf("linked or replaced file %s", path)
 	}
+	return f, nil
+}
+
+func readSourceLimited(path string, limit int64) ([]byte, error) {
+	f, err := openSourceFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
 	if limit < 0 {
 		return io.ReadAll(f)
 	}
@@ -64,20 +74,22 @@ func readSourceLimited(path string, limit int64) ([]byte, error) {
 	return data, err
 }
 func createSource(path string, data []byte, mode os.FileMode) error {
-	if _, err := sourceStat(path); !errors.Is(err, os.ErrNotExist) {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("source exists: %s", path)
-	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
 	}
-	if _, err := sourceStat(dir); err != nil {
+	if _, err := sourceStat(filepath.Dir(path)); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if _, err := sourceStat(path); err == nil {
+		return writeSourceFile(path, data, mode)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return writeSourceFile(path, data, mode)
+}
+
+func writeSourceFile(path string, data []byte, mode os.FileMode) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}

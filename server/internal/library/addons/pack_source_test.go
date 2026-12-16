@@ -185,14 +185,22 @@ func TestSourceWorkspace(t *testing.T) {
 	reject("../sourcefixture")
 	write("addons/modules/sourcefixture.go", `package modules;import _ "hotgo/addons/sourcefixture"`)
 	write(root+".env", "private")
+	write(root+"node_modules/example/index.js", "dependency file")
+	write(root+"dist/bundle.js", "built file")
 	write("manifest/config/config.yaml", "private")
+	write(root+"new.data", "new plugin file")
 	data, err := addons.PackSource(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil || len(z.File) != 4 {
+	if err != nil || len(z.File) != 8 {
 		t.Fatal("unexpected archive", err)
+	}
+	for _, file := range []string{"new.data", ".env", "node_modules/example/index.js", "dist/bundle.js"} {
+		if _, err := fs.Stat(z, "server/"+root+file); err != nil {
+			t.Fatalf("plugin file %s was not packed: %v", file, err)
+		}
 	}
 	if err = os.Link(root+"main.go", root+"linked.go"); err == nil {
 		reject(name)

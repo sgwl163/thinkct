@@ -69,7 +69,7 @@ func syncDeclaredAddonMenus(ctx context.Context, name string, declaration addons
 		}
 		if root == nil {
 			root = plan.Root
-			if err := insertAddonMenu(ctx, root, menus); err != nil {
+			if err := insertAddonMenu(ctx, name, root, menus); err != nil {
 				return err
 			}
 			menus = append(menus, root)
@@ -89,13 +89,13 @@ func syncDeclaredAddonMenus(ctx context.Context, name string, declaration addons
 			page.Pid = root.Id
 			if directory := item.Directory; directory != nil {
 				directory.Pid, directory.Sort = root.Id, 0
-				if err := insertAddonMenu(ctx, directory, menus); err != nil {
+				if err := insertAddonMenu(ctx, name, directory, menus); err != nil {
 					return err
 				}
 				menus = append(menus, directory)
 				page.Pid = directory.Id
 			}
-			if err := insertAddonMenu(ctx, page, menus); err != nil {
+			if err := insertAddonMenu(ctx, name, page, menus); err != nil {
 				return err
 			}
 			menus = append(menus, page)
@@ -142,7 +142,7 @@ func syncDeclaredAddonMenus(ctx context.Context, name string, declaration addons
 				continue
 			}
 			button.Pid = page.Id
-			if err := insertAddonMenu(ctx, button, menus); err != nil {
+			if err := insertAddonMenu(ctx, name, button, menus); err != nil {
 				return err
 			}
 			menus = append(menus, button)
