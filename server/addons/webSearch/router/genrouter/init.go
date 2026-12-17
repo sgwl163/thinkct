@@ -23,7 +23,7 @@ func Register(ctx context.Context, group *ghttp.RouterGroup) {
 			group.Bind(NoLoginRouter...)
 		}
 		group.Middleware(func(r *ghttp.Request) {
-			if strings.HasPrefix(r.URL.Path, prefix+"/ads/") || strings.HasPrefix(r.URL.Path, prefix+"/official/") {
+			if strings.HasPrefix(r.URL.Path, prefix+"/ads/") || strings.HasPrefix(r.URL.Path, prefix+"/official/") || strings.HasPrefix(r.URL.Path, prefix+"/extension/") {
 				r.Response.Header().Set("Cache-Control", "no-store")
 				if local := contexts.Get(r.Context()); local != nil && local.Data != nil {
 					local.Data["request.body"] = gjson.New(nil)

@@ -21,6 +21,18 @@ const ownerExpiry = `(SELECT MAX(o.expires_at) FROM ` + officialTable + ` o WHER
 const officialColumns = ownerExpiry + ` IS NOT NULL AS official,` + ownerState + ` AS officialStatus,` + ownerExpiry + ` AS officialExpiresAt`
 const officialFields = `o.id,o.version,o.advertiser_id advertiserId,o.owner_version ownerVersion,o.submitted_version submittedVersion,o.brand,o.host,` + recordState + ` AS status,o.parent_id parentId,o.applicant_id applicantId,o.reviewer_id reviewerId,o.revoker_id revokerId,o.created_at createdAt,o.reviewed_at reviewedAt,o.revoked_at revokedAt,o.expires_at expiresAt`
 
+func activeOfficialHosts(ctx context.Context) (map[string]bool, error) {
+	rows, err := g.DB().GetAll(ctx, `SELECT DISTINCT a.host FROM `+adOwners+` a JOIN `+officialTable+` o ON `+officialBinding+` WHERE `+validOfficial)
+	if err != nil {
+		return nil, err
+	}
+	hosts := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		hosts[strings.ToLower(strings.TrimSuffix(row["host"].String(), "."))] = true
+	}
+	return hosts, nil
+}
+
 func officialRow(r gdb.Record) g.Map {
 	m := adRow(r)
 	for _, k := range []string{"parentId", "ownerVersion", "submittedVersion", "applicantId", "revokerId"} {

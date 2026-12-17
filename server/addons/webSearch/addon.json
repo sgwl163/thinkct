@@ -22,6 +22,20 @@
           "name": "页脚说明",
           "type": "textarea",
           "value": ""
+        },
+        {
+          "key": "hotTerms",
+          "name": "热搜词",
+          "type": "textarea",
+          "value": "",
+          "tip": "按填写顺序展示，每行一词，最多 30 条。每词最多 80 个字符，合计最多 500 个字符（含换行）。留空隐藏热搜榜。"
+        },
+        {
+          "key": "blockedTerms",
+          "name": "屏蔽词",
+          "type": "textarea",
+          "value": "",
+          "tip": "包含即屏蔽，不区分大小写。每行一词，最多 100 条。每词最多 80 个字符，合计最多 500 个字符（含换行）。"
         }
       ]
     },
@@ -90,7 +104,7 @@
   "brief": "搜索引擎",
   "description": "搜索引擎",
   "author": "时光网络",
-  "version": "v1.0.6",
+  "version": "v1.0.12",
   "rootPath": "",
   "format": 1,
   "namespace": "hg_websearch_",
@@ -109,7 +123,9 @@
     "hg_websearch_ad_keyword",
     "hg_websearch_ad_event",
     "hg_websearch_ad_settings",
-    "hg_websearch_official"
+    "hg_websearch_official",
+    "hg_websearch_extension",
+    "hg_websearch_site_link"
   ],
   "shared": []
 }

@@ -126,6 +126,12 @@ export function localImage(path: string) {
     /^(?:[\w.-]+\/)+[\w.-]+\.(?:png|jpe?g|webp)$/i.test(path)
   );
 }
+export function adImageSource(value: string) {
+  return localImage(value) || /^(?:https?:)?\/\/[^/\s]+\/\S+$/i.test(value);
+}
 export function mediaUrl(path: string) {
-  return /^\/api\/webSearch\/ads\/media\/[1-9]\d*$/.test(path) ? path : '';
+  return /^\/api\/webSearch\/ads\/media\/[1-9]\d*$/.test(path) ||
+    /^(?:https?:)?\/\/[^/\s]+\/\S+$/i.test(path)
+    ? path
+    : '';
 }

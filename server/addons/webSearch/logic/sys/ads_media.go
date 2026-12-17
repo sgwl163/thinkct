@@ -15,6 +15,7 @@ import (
 	_ "image/png"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -42,8 +43,19 @@ func assetID(ctx context.Context, p string, checkOwner bool) int64 {
 	}
 	return id.Int64()
 }
+func adImageURL(value string) bool {
+	u, err := url.Parse(value)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return u.Scheme == "http" || u.Scheme == "https" || (u.Scheme == "" && strings.HasPrefix(value, "//"))
+}
+
 func publicAssets(ctx context.Context, ad *sysin.Sponsored) {
 	for _, p := range []*string{&ad.Icon, &ad.Image} {
+		if *p == "" || adImageURL(*p) {
+			continue
+		}
 		id := assetID(ctx, *p, false)
 		*p = ""
 		if id > 0 {

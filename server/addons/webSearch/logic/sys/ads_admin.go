@@ -76,7 +76,7 @@ func (adService) Admin(ctx context.Context, route string, in *adInput) (out g.Ma
 	return
 }
 func allowedAsset(ctx context.Context, p, old string) bool {
-	if p == "" {
+	if p == "" || adImageURL(p) {
 		return true
 	}
 	if assetID(ctx, p, p != old) == 0 {

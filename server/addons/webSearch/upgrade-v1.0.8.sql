@@ -1,0 +1,2 @@
+ALTER TABLE hg_websearch_site
+  ADD COLUMN qp_weight DECIMAL(5,2) NOT NULL DEFAULT 1.00;

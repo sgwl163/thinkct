@@ -54,7 +54,7 @@
   import AssetInput from '../AssetInput.vue';
   import { List, Update } from '@/api/addons/webSearch/ads/settings';
   import type { AdSettings } from '@/api/addons/webSearch/ads/types';
-  import { can, localImage } from '../model';
+  import { can, adImageSource } from '../model';
   const editable = computed(() => can('settings/update'));
   const settings = ref<AdSettings>(),
     loading = ref(false),
@@ -77,8 +77,8 @@
   function confirmSave() {
     if (!settings.value || !editable.value || saving.value || loading.value) return;
     const value = { ...settings.value, contact: settings.value.contact.trim() };
-    if (value.defaultIconPath && !localImage(value.defaultIconPath))
-      return message.error('图标路径无效');
+    if (value.defaultIconPath && !adImageSource(value.defaultIconPath))
+      return message.error('图标地址无效');
     dialog.warning({
       title: '确认保存推广设置',
       content: `申请${value.applyOpen ? '开启' : '关闭'}，投放${value.deliveryOpen ? '开启' : '关闭'}。保存后将影响后续请求。`,

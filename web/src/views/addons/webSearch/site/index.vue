@@ -67,6 +67,30 @@
         <n-form-item label="起始 URL" path="startUrl"
           ><n-input v-model:value="form.startUrl" placeholder="https://example.com/"
         /></n-form-item>
+        <n-form-item label="站点 Logo" path="logoUrl">
+          <n-space vertical class="w-full">
+            <n-input
+              v-model:value="form.logoUrl"
+              clearable
+              placeholder="输入图片地址，或从下方上传/选择图片"
+            />
+            <FileChooser v-model:value="form.logoUrl" file-type="image" />
+          </n-space>
+        </n-form-item>
+        <n-form-item label="站点子链接" path="siteLinks">
+          <n-dynamic-input v-model:value="form.siteLinks" :on-create="createSiteLink" :max="12">
+            <template #default="{ value }">
+              <n-space vertical class="w-full">
+                <n-input v-model:value="value.title" maxlength="120" placeholder="链接名称" />
+                <n-input v-model:value="value.url" placeholder="https://example.com/section" />
+                <n-space>
+                  <n-input-number v-model:value="value.sort" :min="0" :precision="0" />
+                  <n-select v-model:value="value.status" :options="statusOptions" class="w-24" />
+                </n-space>
+              </n-space>
+            </template>
+          </n-dynamic-input>
+        </n-form-item>
         <n-form-item label="允许主机名" path="allowedHostsText"
           ><n-input
             v-model:value="form.allowedHostsText"
@@ -100,9 +124,22 @@
         <n-form-item label="单次页面上限" path="maxPages"
           ><n-input-number v-model:value="form.maxPages" :min="1" :max="5000"
         /></n-form-item>
-        <n-form-item label="抓取深度" path="maxDepth"
-          ><n-input-number v-model:value="form.maxDepth" :min="0" :max="8"
-        /></n-form-item>
+        <n-form-item label="收录方式" path="crawlMode">
+          <n-select v-model:value="form.crawlMode" :options="crawlModeOptions" />
+        </n-form-item>
+        <n-form-item v-if="form.crawlMode === 'links'" label="抓取深度" path="maxDepth">
+          <n-input-number v-model:value="form.maxDepth" :min="1" :max="8" :precision="0" />
+        </n-form-item>
+        <n-form-item label="QP 权重" path="qpWeight">
+          <n-input-number
+            v-model:value="form.qpWeight"
+            :min="0.1"
+            :max="10"
+            :step="0.1"
+            :precision="2"
+          />
+          <n-text depth="3" class="ml-2">默认 1.00，作为该站自然结果相关性得分的倍数。</n-text>
+        </n-form-item>
         <n-form-item label="请求间隔（毫秒）" path="requestIntervalMs"
           ><n-input-number
             v-model:value="form.requestIntervalMs"
@@ -202,7 +239,7 @@
 </template>
 
 <script lang="ts" setup>
-  import { h, reactive, ref } from 'vue';
+  import { computed, h, onMounted, reactive, ref } from 'vue';
   import { useDialog, useMessage } from 'naive-ui';
   import { BasicTable, TableAction } from '@/components/Table';
   import { BasicForm, useForm } from '@/components/Form/index';
@@ -216,8 +253,17 @@
     CleanupApply,
     AccessCheck,
     type SearchSite,
+    type SiteLink,
   } from '@/api/addons/webSearch/site';
+  import { useDictStore } from '@/store/modules/dict';
   import SearchPreview from './SearchPreview.vue';
+  import FileChooser from '@/components/FileChooser/index.vue';
+
+  const dict = useDictStore();
+  const crawlModeKey = 'WebSearchSiteCrawlMode';
+  const crawlModeOptions = dict.getOption(crawlModeKey);
+  const statusOptions = computed(() => dict.getOptionUnRef('sys_normal_disable'));
+  onMounted(() => dict.loadOptions([crawlModeKey, 'sys_normal_disable']));
 
   const dialog = useDialog();
   const message = useMessage();
@@ -238,21 +284,21 @@
   const cleanupSite = ref<SearchSite | null>(null);
   const cleanupPreview = ref<any>(null);
   const startingCrawl = reactive(new Set<number>());
-  const statusOptions = [
-    { label: '启用', value: 1 },
-    { label: '停用', value: 2 },
-  ];
   const form = reactive({
     id: 0,
     name: '',
     startUrl: '',
+    logoUrl: '',
+    siteLinks: [] as SiteLink[],
     allowedHostsText: '',
     includeText: '',
     excludeText: '',
     status: 1,
     maxPages: 500,
+    crawlMode: 'links',
     maxDepth: 3,
     requestIntervalMs: 1000,
+    qpWeight: 1,
   });
   const rules = {
     name: { required: true, message: '请输入站点名称', trigger: 'blur' },
@@ -264,6 +310,7 @@
     },
     maxPages: { required: true, type: 'number', message: '请设置页面上限', trigger: 'change' },
     maxDepth: { required: true, type: 'number', message: '请设置抓取深度', trigger: 'change' },
+    qpWeight: { required: true, type: 'number', message: '请设置 QP 权重', trigger: 'change' },
     requestIntervalMs: {
       required: true,
       type: 'number',
@@ -285,13 +332,19 @@
       title: '状态',
       key: 'status',
       width: 90,
-      render: (row: SearchSite) => (row.status === 1 ? '启用' : '停用'),
+      render: (row: SearchSite) => dict.getLabel('sys_normal_disable', row.status),
     },
     {
       title: '页面上限 / 深度',
       key: 'limits',
       width: 140,
       render: (row: SearchSite) => `${row.maxPages} / ${row.maxDepth}`,
+    },
+    {
+      title: 'QP 权重',
+      key: 'qpWeight',
+      width: 110,
+      render: (row: SearchSite) => (row.qpWeight ?? 1).toFixed(2),
     },
     {
       title: '请求间隔',
@@ -360,15 +413,15 @@
       {
         field: 'keyword',
         component: 'NInput',
-        label: '站点名称',
-        componentProps: { placeholder: '输入名称搜索', clearable: true },
+        label: '站点查找',
+        componentProps: { placeholder: '按站点名称或起始网址搜索', clearable: true },
       },
       {
         field: 'status',
         component: 'NSelect',
         label: '状态',
         componentProps: {
-          options: [{ label: '全部', value: 0 }, ...statusOptions],
+          options: computed(() => [{ label: '全部', value: 0 }, ...statusOptions.value]),
           clearable: true,
         },
       },
@@ -435,17 +488,22 @@
     actionRef.value?.reload();
   }
   function resetForm(site?: SearchSite) {
+    const depth = site?.maxDepth ?? 3;
     Object.assign(form, {
       id: site?.id || 0,
       name: site?.name || '',
       startUrl: site?.startUrl || '',
+      logoUrl: site?.logoUrl || '',
+      siteLinks: site?.siteLinks?.map((link) => ({ ...link })) || [],
       allowedHostsText: site?.allowedHosts?.join('\n') || '',
       includeText: site?.includePatterns?.join('\n') || '',
       excludeText: site?.excludePatterns?.join('\n') || '',
       status: site?.status || 1,
       maxPages: site?.maxPages || 500,
-      maxDepth: site?.maxDepth ?? 3,
+      crawlMode: depth === 0 ? 'single' : 'links',
+      maxDepth: depth || 3,
       requestIntervalMs: site?.requestIntervalMs || 1000,
+      qpWeight: site?.qpWeight ?? 1,
     });
   }
   function addSite() {
@@ -455,6 +513,9 @@
   function editSite(site: SearchSite) {
     resetForm(site);
     showModal.value = true;
+  }
+  function createSiteLink(): SiteLink {
+    return { title: '', url: '', sort: form.siteLinks.length, status: 1 };
   }
   function patternLines(text: string) {
     return text
@@ -470,6 +531,8 @@
         id: form.id,
         name: form.name.trim(),
         startUrl: form.startUrl.trim(),
+        logoUrl: form.logoUrl.trim(),
+        siteLinks: form.siteLinks.map((link) => ({ ...link })),
         allowedHosts: form.allowedHostsText
           .split(/[\n,，]/)
           .map((host) => host.trim())
@@ -478,8 +541,9 @@
         excludePatterns: patternLines(form.excludeText),
         status: form.status,
         maxPages: form.maxPages,
-        maxDepth: form.maxDepth,
+        maxDepth: form.crawlMode === 'single' ? 0 : form.maxDepth,
         requestIntervalMs: form.requestIntervalMs,
+        qpWeight: form.qpWeight,
       });
       message.success('站点已保存');
       showModal.value = false;

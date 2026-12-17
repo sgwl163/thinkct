@@ -27,6 +27,9 @@ const (
 // ErrExcluded marks a permanent exclusion, not a temporary network failure.
 var ErrExcluded = errors.New("页面不在收录范围内")
 
+// ErrImagePolicyUnavailable means image indexing must wait for a usable robots policy.
+var ErrImagePolicyUnavailable = errors.New("图片来源 robots.txt 暂时不可用")
+
 func Host(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -273,7 +276,12 @@ func redirect(status int) bool {
 // CheckAccess performs a normal, non-authenticated crawler request without saving content.
 // It honors host allowlists, public-address checks, robots.txt, URL rules, and redirects.
 func (c *Client) CheckAccess(ctx context.Context, raw string) (Page, error) {
-	return c.Fetch(ctx, raw)
+	page, err := c.Fetch(ctx, raw)
+	if errors.Is(err, ErrImagePolicyUnavailable) {
+		// Access checks report whether the HTML page is reachable.
+		return page, nil
+	}
+	return page, err
 }
 
 func (c *Client) Fetch(ctx context.Context, raw string) (Page, error) {
@@ -325,7 +333,7 @@ func (c *Client) Fetch(ctx context.Context, raw string) (Page, error) {
 		if err != nil {
 			return Page{}, err
 		}
-		return c.parse(current, body, contentType, resp.Header.Values("X-Robots-Tag"), rules)
+		return c.parse(ctx, current, body, contentType, resp.Header.Values("X-Robots-Tag"), rules)
 	}
 	return Page{}, fmt.Errorf("%w：重定向次数超限", ErrExcluded)
 }

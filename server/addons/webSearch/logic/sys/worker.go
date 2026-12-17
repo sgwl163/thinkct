@@ -13,6 +13,7 @@ import (
 	"github.com/gogf/gf/v2/database/gdb"
 	"github.com/gogf/gf/v2/errors/gerror"
 	"github.com/gogf/gf/v2/frame/g"
+	"hotgo/addons/webSearch/consts"
 	"hotgo/addons/webSearch/crawler"
 	"hotgo/addons/webSearch/model/input/sysin"
 	"hotgo/internal/library/hgrds/lock"
@@ -310,27 +311,65 @@ func processItem(ctx context.Context, fetcher *crawler.Client, site siteConfig, 
 		}
 	}
 	page, err := fetcher.Fetch(ctx, item.URL)
+	if stats := page.ImageStats; err == nil || stats.PolicyError || stats.Suppressed {
+		g.Log().Debugf(ctx, "webSearch 图片采集 job=%d frontier=%d candidates=%d kept=%d filtered=%d scope=%d robots=%d quality=%d limit=%d directive=%d duplicates=%d policy_error=%t",
+			item.JobID, item.ID, stats.Candidates, stats.Kept, stats.Filtered, stats.ScopeFiltered, stats.RobotsFiltered, stats.QualityFiltered, stats.LimitFiltered, stats.DirectiveFiltered, stats.Duplicates, stats.PolicyError)
+	}
+	return applyCrawlResult(page, err, crawlResultActions{
+		save: func() error { return savePage(ctx, item, page) },
+		enqueue: func() error {
+			if !item.canExpand(site) {
+				return nil
+			}
+			return enqueueLinks(ctx, fetcher, item, page.URL, page.Links)
+		},
+		finish: func(status int, message string) error {
+			return finishFrontier(ctx, item, status, message, false, imagePolicyClear)
+		},
+		retry: func(cause error, policy imagePolicyState) error {
+			return retryFrontier(ctx, item, cause, policy)
+		},
+	})
+}
+
+type imagePolicyState uint8
+
+const (
+	imagePolicyUnchanged imagePolicyState = iota
+	imagePolicyClear
+	imagePolicyUnavailable
+)
+
+type crawlResultActions struct {
+	save    func() error
+	enqueue func() error
+	finish  func(status int, message string) error
+	retry   func(cause error, policy imagePolicyState) error
+}
+
+func applyCrawlResult(page crawler.Page, fetchErr error, actions crawlResultActions) error {
+	if errors.Is(fetchErr, crawler.ErrImagePolicyUnavailable) {
+		return actions.retry(fetchErr, imagePolicyUnavailable)
+	}
+	if fetchErr != nil && !page.NoIndex {
+		if errors.Is(fetchErr, crawler.ErrExcluded) {
+			return actions.finish(frontierExcluded, fetchErr.Error())
+		}
+		return actions.retry(fetchErr, imagePolicyUnchanged)
+	}
+	if err := actions.save(); err != nil {
+		if errors.Is(err, errFrontierLeaseLost) {
+			return err
+		}
+		return actions.retry(err, imagePolicyClear)
+	}
+	if err := actions.enqueue(); err != nil {
+		return actions.retry(err, imagePolicyClear)
+	}
 	if page.NoIndex {
-		if err := purgeNoIndex(ctx, item, page, removeDocument); err != nil {
-			return retryFrontier(ctx, item, err)
-		}
-	} else if err != nil {
-		if errors.Is(err, crawler.ErrExcluded) {
-			return markFrontier(ctx, item, frontierExcluded, err.Error())
-		}
-		return retryFrontier(ctx, item, err)
-	} else if err := savePage(ctx, site, page); err != nil {
-		return retryFrontier(ctx, item, err)
+		return actions.finish(frontierExcluded, "页面声明 noindex")
 	}
-	if item.canExpand(site) {
-		if err := enqueueLinks(ctx, fetcher, item, page.URL, page.Links); err != nil {
-			return retryFrontier(ctx, item, err)
-		}
-	}
-	if page.NoIndex {
-		return markFrontier(ctx, item, frontierExcluded, "页面声明 noindex")
-	}
-	return markFrontier(ctx, item, frontierDone, "")
+	return actions.finish(frontierDone, "")
 }
 
 func isNoRows(err error) bool {
@@ -341,58 +380,146 @@ func needsBodyWrite(previous, current string, hasBody bool) bool {
 	return !hasBody || previous != current
 }
 
-func savePage(ctx context.Context, site siteConfig, page crawler.Page) error {
-	urlHash := sha256.Sum256([]byte(page.URL))
-	contentHash := fmt.Sprintf("%x", sha256.Sum256([]byte(page.Text)))
-	var documentID int64
+var errFrontierLeaseLost = gerror.New("抓取记录租约已失效")
+
+func ownedFrontier(model *gdb.Model, item workItem) *gdb.Model {
+	return model.Where("id", item.ID).Where("job_id", item.JobID).Where("site_id", item.SiteID).
+		Where("status", frontierLeased).Where("lease_owner", item.LeaseOwner)
+}
+
+func savePage(ctx context.Context, item workItem, page crawler.Page) error {
 	return g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
-		var prior struct {
-			ContentHash string `orm:"content_hash"`
-			BodyID      int64  `orm:"body_id"`
-		}
-		if err := tx.Model(documentTable).As("d").Ctx(ctx).LeftJoin(documentContentTable+" c", "c.document_id=d.id").Where("d.site_id", site.ID).Where("d.url_hash", urlHash[:]).Fields("d.content_hash,c.document_id AS body_id").LockUpdate().Scan(&prior); err != nil && !isNoRows(err) {
+		var jobStatus string
+		if err := tx.Model(jobTable).Ctx(ctx).Where("id", item.JobID).Where("site_id", item.SiteID).LockUpdate().Fields("status").Scan(&jobStatus); err != nil {
 			return err
 		}
-		result, saveErr := tx.Model(documentTable).Ctx(ctx).Data(g.Map{"site_id": site.ID, "url": page.URL, "url_hash": urlHash[:], "content_hash": contentHash, "title": page.Title, "snippet": page.Snippet, "language": page.Language, "published_at": page.PublishedAt, "fetched_at": time.Now(), "index_id": "", "status": 1}).OnConflict("(site_id,url_hash)").Save()
-		if saveErr != nil {
-			return saveErr
+		if jobStatus != "running" {
+			return errFrontierLeaseLost
 		}
-		if documentID, saveErr = result.LastInsertId(); saveErr != nil || documentID == 0 {
-			var row struct {
-				ID int64 `orm:"id"`
-			}
-			if saveErr = tx.Model(documentTable).Ctx(ctx).Where("site_id", site.ID).Where("url_hash", urlHash[:]).Fields("id").Scan(&row); saveErr != nil {
-				return saveErr
-			}
-			documentID = row.ID
+		frontier := ownedFrontier(tx.Model(frontierTable).Ctx(ctx).Safe(), item)
+		row, err := frontier.Fields("lease_until").LockUpdate().One()
+		if err != nil {
+			return err
 		}
-		if needsBodyWrite(prior.ContentHash, contentHash, prior.BodyID != 0) {
-			_, saveErr = tx.Model(documentContentTable).Ctx(ctx).Data(g.Map{"document_id": documentID, "content": page.Text}).OnConflict("(document_id)").Save()
-			if saveErr != nil {
-				return saveErr
-			}
+		if row.IsEmpty() || !row["lease_until"].Time().After(time.Now()) {
+			return errFrontierLeaseLost
 		}
-		if page.ImageURL == "" {
-			_, saveErr = tx.Model(documentImageTable).Ctx(ctx).Where("document_id", documentID).Delete()
-			return saveErr
+		var inserted int
+		if page.NoIndex {
+			err = purgeNoIndex(ctx, item, page, func(_ context.Context, siteID int64, rawURL string) error {
+				return removeDocument(tx, siteID, rawURL)
+			})
+		} else {
+			inserted, err = replaceIndexedPage(ctx, tx, item.SiteID, page)
 		}
-		_, saveErr = tx.Model(documentImageTable).Ctx(ctx).Data(g.Map{"document_id": documentID, "image_url": page.ImageURL}).OnConflict("(document_id)").Save()
-		return saveErr
+		if err != nil {
+			return err
+		}
+		if !row["lease_until"].Time().After(time.Now()) {
+			return errFrontierLeaseLost
+		}
+		snapshot := imageSnapshotData(page.ImageStats, inserted)
+		snapshot["image_policy_error"] = 0
+		if err = updateOwnedFrontier(frontier, item, snapshot); err != nil {
+			return err
+		}
+		return nil
 	})
 }
 
-func markFrontier(ctx context.Context, item workItem, status int, message string) error {
-	return finishFrontier(ctx, item, status, message, false)
-}
-func finishFrontier(ctx context.Context, item workItem, status int, message string, failed bool) error {
-	return g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
-		res, err := tx.Model(frontierTable).Ctx(ctx).Where("id", item.ID).Where("status", frontierLeased).Where("lease_owner", item.LeaseOwner).Data(g.Map{"status": status, "lease_owner": "", "lease_until": nil, "last_error": clip(message, 1000)}).Update()
-		if err != nil {
-			return gerror.Wrap(err, "更新抓取记录状态失败")
+func replaceIndexedPage(ctx context.Context, tx gdb.TX, siteID int64, page crawler.Page) (int, error) {
+	urlHash := sha256.Sum256([]byte(page.URL))
+	contentHash := fmt.Sprintf("%x", sha256.Sum256([]byte(page.Text)))
+	var documentID int64
+	var prior struct {
+		ContentHash string `orm:"content_hash"`
+		BodyID      int64  `orm:"body_id"`
+	}
+	if err := tx.Model(documentTable).As("d").Ctx(ctx).LeftJoin(documentContentTable+" c", "c.document_id=d.id").Where("d.site_id", siteID).Where("d.url_hash", urlHash[:]).Fields("d.content_hash,c.document_id AS body_id").LockUpdate().Scan(&prior); err != nil && !isNoRows(err) {
+		return 0, err
+	}
+	// Recrawling refreshes the index data without undoing an administrator's decision to disable it.
+	result, err := tx.Model(documentTable).Ctx(ctx).Data(g.Map{"site_id": siteID, "url": page.URL, "url_hash": urlHash[:], "content_hash": contentHash, "title": page.Title, "snippet": page.Snippet, "language": page.Language, "published_at": page.PublishedAt, "fetched_at": time.Now(), "index_id": "", "status": consts.DocumentIndexed}).OnConflict("(site_id,url_hash)").OnDuplicateEx("status").Save()
+	if err != nil {
+		return 0, err
+	}
+	if documentID, err = result.LastInsertId(); err != nil || documentID == 0 {
+		var row struct {
+			ID int64 `orm:"id"`
 		}
-		affected, _ := res.RowsAffected()
-		if affected == 0 {
-			return gerror.New("抓取记录租约已失效")
+		if err = tx.Model(documentTable).Ctx(ctx).Where("site_id", siteID).Where("url_hash", urlHash[:]).Fields("id").Scan(&row); err != nil {
+			return 0, err
+		}
+		documentID = row.ID
+	}
+	if needsBodyWrite(prior.ContentHash, contentHash, prior.BodyID != 0) {
+		if _, err = tx.Model(documentContentTable).Ctx(ctx).Data(g.Map{"document_id": documentID, "content": page.Text}).OnConflict("(document_id)").Save(); err != nil {
+			return 0, err
+		}
+	}
+	// Image metadata is independent of the body hash.
+	if _, err = tx.Model(documentImageTable).Ctx(ctx).Where("document_id", documentID).Delete(); err != nil {
+		return 0, gerror.Wrap(err, "清理网页旧图片失败")
+	}
+	rows := indexedImageRows(documentID, page.Images)
+	if len(rows) > 0 {
+		if _, err = tx.Model(documentImageTable).Ctx(ctx).Data(rows).Insert(); err != nil {
+			return 0, gerror.Wrap(err, "保存网页图片失败")
+		}
+	}
+	return len(rows), nil
+}
+
+func indexedImageRows(documentID int64, images []crawler.Image) []g.Map {
+	rows := make([]g.Map, 0, len(images))
+	for sort, image := range images {
+		rows = append(rows, g.Map{
+			"document_id": documentID, "sort": sort,
+			"image_url": image.URL, "image_hash": fmt.Sprintf("%x", sha256.Sum256([]byte(image.URL))),
+			"description": image.Description, "alt_text": image.AltText, "title": image.Title,
+			"source": image.Source, "width": image.Width, "height": image.Height,
+		})
+	}
+	return rows
+}
+
+func updateOwnedFrontier(model *gdb.Model, item workItem, data g.Map) error {
+	res, err := ownedFrontier(model, item).WhereGT("lease_until", time.Now()).Data(data).Update()
+	if err != nil {
+		return gerror.Wrap(err, "更新抓取记录状态失败")
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return errFrontierLeaseLost
+	}
+	return nil
+}
+
+func frontierTransition(status int, message string, policy imagePolicyState) g.Map {
+	data := g.Map{"status": status, "lease_owner": "", "lease_until": nil, "last_error": clip(message, 1000)}
+	switch policy {
+	case imagePolicyClear:
+		data["image_policy_error"] = 0
+	case imagePolicyUnavailable:
+		data["image_policy_error"] = 1
+	}
+	return data
+}
+
+func finishFrontier(ctx context.Context, item workItem, status int, message string, failed bool, policy imagePolicyState) error {
+	return g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		var jobStatus string
+		if err := tx.Model(jobTable).Ctx(ctx).Where("id", item.JobID).LockUpdate().Fields("status").Scan(&jobStatus); err != nil {
+			return err
+		}
+		if jobStatus != "running" {
+			return errFrontierLeaseLost
+		}
+		if err := updateOwnedFrontier(tx.Model(frontierTable).Ctx(ctx), item, frontierTransition(status, message, policy)); err != nil {
+			return err
 		}
 		data := g.Map{"processed_count": gdb.Raw("processed_count + 1")}
 		if status == frontierDone {
@@ -401,27 +528,18 @@ func finishFrontier(ctx context.Context, item workItem, status int, message stri
 		if failed {
 			data["failed_count"] = gdb.Raw("failed_count + 1")
 		}
-		_, err = tx.Model(jobTable).Ctx(ctx).Where("id", item.JobID).Data(data).Update()
+		_, err := tx.Model(jobTable).Ctx(ctx).Where("id", item.JobID).Data(data).Update()
 		return err
 	})
 }
-func retryFrontier(ctx context.Context, item workItem, cause error) error {
+func retryFrontier(ctx context.Context, item workItem, cause error, policy imagePolicyState) error {
 	if item.Attempts >= maxAttempts {
-		return finishFrontier(ctx, item, frontierExcluded, "多次重试失败："+cause.Error(), true)
+		return finishFrontier(ctx, item, frontierExcluded, "多次重试失败："+cause.Error(), true, policy)
 	}
 	delay := time.Duration(1<<min(item.Attempts-1, 8)) * time.Minute
-	res, err := g.DB().Model(frontierTable).Ctx(ctx).Where("id", item.ID).Where("status", frontierLeased).Where("lease_owner", item.LeaseOwner).Data(g.Map{"status": frontierRetry, "lease_owner": "", "lease_until": nil, "next_attempt_at": time.Now().Add(delay), "last_error": clip(cause.Error(), 1000)}).Update()
-	if err != nil {
-		return err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
-		return gerror.New("抓取记录租约已失效")
-	}
-	return nil
+	data := frontierTransition(frontierRetry, cause.Error(), policy)
+	data["next_attempt_at"] = time.Now().Add(delay)
+	return updateOwnedFrontier(g.DB().Model(frontierTable).Ctx(ctx), item, data)
 }
 
 // A redirect may leave a previous entry under the requested URL as well as the final URL.
@@ -435,9 +553,9 @@ func purgeNoIndex(ctx context.Context, item workItem, page crawler.Page, remove 
 	return nil
 }
 
-func removeDocument(ctx context.Context, siteID int64, rawURL string) error {
+func removeDocument(tx gdb.TX, siteID int64, rawURL string) error {
 	sum := sha256.Sum256([]byte(rawURL))
-	_, err := g.DB().Exec(ctx, `DELETE d,c,i FROM hg_websearch_document d
+	_, err := tx.Exec(`DELETE d,c,i FROM hg_websearch_document d
         LEFT JOIN hg_websearch_document_content c ON c.document_id=d.id
         LEFT JOIN hg_websearch_document_image i ON i.document_id=d.id
         WHERE d.site_id=? AND d.url_hash=?`, siteID, sum[:])

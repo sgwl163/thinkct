@@ -49,6 +49,15 @@
                 :options="field.options"
               />
               <n-input
+                v-else-if="field.key === 'hotTerms' || field.key === 'blockedTerms'"
+                v-model:value="values[field.key] as string"
+                type="textarea"
+                :autosize="{ minRows: 5, maxRows: 12 }"
+                :count-graphemes="countCharacters"
+                :maxlength="500"
+                show-count
+              />
+              <n-input
                 v-else
                 v-model:value="values[field.key] as string"
                 :type="field.type === 'textarea' ? 'textarea' : 'text'"
@@ -161,6 +170,10 @@ async function saveSettings() {
   } finally {
     saving.value = false;
   }
+}
+
+function countCharacters(value: string) {
+  return Array.from(value).length;
 }
 
 onMounted(() => {

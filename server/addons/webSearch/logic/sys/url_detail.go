@@ -49,7 +49,7 @@ func (s *sSysJob) URLDetail(ctx context.Context, in *sysin.URLDetailInp) (*sysin
 		err := g.DB().Model(frontierTable).As("f").Ctx(ctx).
 			InnerJoin(documentTable+" d", "d.site_id=f.site_id AND d.url_hash=f.url_hash").
 			LeftJoin(documentContentTable+" c", "c.document_id=d.id").
-			LeftJoin(documentImageTable+" i", "i.document_id=d.id").
+			LeftJoin(documentImageTable+" i", "i.document_id=d.id AND i.sort=0").
 			Where("f.id", in.ID).Where("d.status", 1).
 			Fields("d.id,d.url,d.title,d.snippet,d.language,d.published_at,d.fetched_at,c.content,i.image_url").
 			Scan(&result.Document)

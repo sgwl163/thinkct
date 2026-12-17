@@ -16,6 +16,17 @@ import (
 const adminBatchLimit = 500
 
 func (s *sSysJob) FailedURLs(ctx context.Context, in *sysin.FrontierListInp) ([]*sysin.FrontierModel, int, error) {
+	if in.JobID > 0 && in.SiteID > 0 {
+		var matches int
+		var err error
+		matches, err = g.DB().Model(jobTable).Ctx(ctx).Where("id", in.JobID).Where("site_id", in.SiteID).Count()
+		if err != nil {
+			return nil, 0, err
+		}
+		if matches == 0 {
+			return nil, 0, gerror.New("抓取任务不存在或不属于当前站点")
+		}
+	}
 	if in.Page < 1 {
 		in.Page = 1
 	}
@@ -37,12 +48,13 @@ func (s *sSysJob) FailedURLs(ctx context.Context, in *sysin.FrontierListInp) ([]
 		return nil, 0, err
 	}
 	var rows []sysin.FrontierModel
-	err = mod.Fields("id,job_id,site_id,url,status,attempts,last_error").OrderDesc("id").Page(in.Page, in.PerPage).Scan(&rows)
+	err = mod.Fields("id,job_id,site_id,url,status,attempts,last_error,image_candidates,image_inserted,image_duplicates,image_filtered,image_scope_filtered,image_robots_filtered,image_quality_filtered,image_limit_filtered,image_directive_filtered,image_policy_error").OrderDesc("id").Page(in.Page, in.PerPage).Scan(&rows)
 	if err != nil {
 		return nil, 0, err
 	}
 	out := make([]*sysin.FrontierModel, len(rows))
 	for i := range rows {
+		rows[i].SetImageStats()
 		out[i] = &rows[i]
 	}
 	return out, total, nil
@@ -78,7 +90,7 @@ func (s *sSysJob) RetryURL(ctx context.Context, id int64) (int64, error) {
 	var jobID int64
 	err = g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
 		var e error
-		jobID, e = tx.Model(jobTable).Ctx(ctx).Data(g.Map{"site_id": old.SiteID, "status": "queued"}).InsertAndGetId()
+		jobID, e = tx.Model(jobTable).Ctx(ctx).Data(g.Map{"site_id": old.SiteID, "status": "queued", "image_stats_version": 1}).InsertAndGetId()
 		if e != nil {
 			return e
 		}
@@ -242,13 +254,18 @@ func collectCleanup(ctx context.Context, siteID int64, remove bool, expectedRule
 }
 func deleteDocumentByID(ctx context.Context, id int64) error {
 	return g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		// Acquire the document lock before touching child rows, as editing and crawling do.
+		row, err := tx.Model(documentTable).Ctx(ctx).Where("id", id).Fields("id").LockUpdate().One()
+		if err != nil || row.IsEmpty() {
+			return err
+		}
 		if _, err := tx.Model(documentContentTable).Ctx(ctx).Where("document_id", id).Delete(); err != nil {
 			return err
 		}
 		if _, err := tx.Model(documentImageTable).Ctx(ctx).Where("document_id", id).Delete(); err != nil {
 			return err
 		}
-		_, err := tx.Model(documentTable).Ctx(ctx).Where("id", id).Delete()
+		_, err = tx.Model(documentTable).Ctx(ctx).Where("id", id).Delete()
 		return err
 	})
 }

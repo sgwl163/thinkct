@@ -1,9 +1,18 @@
 import { http } from '@/utils/http/axios';
 
+export interface SiteLink {
+  title: string;
+  url: string;
+  sort: number;
+  status: number;
+}
+
 export interface SearchSite {
   id: number;
   name: string;
   startUrl: string;
+  logoUrl?: string;
+  siteLinks?: SiteLink[];
   allowedHosts: string[];
   includePatterns?: string[];
   excludePatterns?: string[];
@@ -11,6 +20,7 @@ export interface SearchSite {
   maxPages: number;
   maxDepth: number;
   requestIntervalMs: number;
+  qpWeight: number;
   lastCrawledAt?: string | null;
   lastError?: string;
 }

@@ -71,7 +71,7 @@
   import { useRoute } from 'vue-router';
   import { Edit, View } from '@/api/addons/webSearch/ads/campaigns';
   import type { Campaign, CampaignKeyword } from '@/api/addons/webSearch/ads/types';
-  import { can, localImage, options } from '../model';
+  import { can, adImageSource, options } from '../model';
   import AssetInput from '../AssetInput.vue';
   import KeyFields from '../KeyFields.vue';
   const emit = defineEmits(['saved']);
@@ -139,8 +139,8 @@
       return message.warning('请填写有效的 HTTPS 落地页');
     }
     if (!dates || dates[0] >= dates[1]) return message.warning('结束时间必须晚于开始时间');
-    if ([f.iconPath, f.imagePath].some((p) => p && !localImage(p)))
-      return message.error('素材路径无效');
+    if ([f.iconPath, f.imagePath].some((p) => p && !adImageSource(p)))
+      return message.error('素材地址无效');
     if (
       !f.keywords.some((k) => !k.negative) ||
       f.keywords.some((k) => !k.text.trim() || k.priority == null)

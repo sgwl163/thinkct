@@ -34,7 +34,7 @@ func (c *cJob) Retry(ctx context.Context, req *apiJob.RetryReq) (*apiJob.RetryRe
 	return &apiJob.RetryRes{JobID: jobID}, nil
 }
 func (c *cJob) URLs(ctx context.Context, req *apiJob.URLsReq) (*apiJob.URLsRes, error) {
-	list, total, err := service.SysJob().URLs(ctx, &req.FrontierListInp)
+	list, total, err := service.SysJob().URLs(ctx, &req.FrontierImageListInp)
 	if err != nil {
 		return nil, err
 	}
@@ -71,6 +71,13 @@ func (c *cJob) Stats(ctx context.Context, req *apiJob.StatsReq) (*apiJob.StatsRe
 		return nil, err
 	}
 	return &apiJob.StatsRes{List: list}, nil
+}
+func (c *cJob) ImageStats(ctx context.Context, req *apiJob.ImageStatsReq) (*apiJob.ImageStatsRes, error) {
+	result, err := service.SysJob().ImageStats(ctx, &req.JobImageStatsInp)
+	if err != nil {
+		return nil, err
+	}
+	return &apiJob.ImageStatsRes{JobImageStatsModel: result}, nil
 }
 func (c *cJob) CleanupPreview(ctx context.Context, req *apiJob.CleanupPreviewReq) (*apiJob.CleanupPreviewRes, error) {
 	result, err := service.SysJob().PreviewCleanup(ctx, &sysin.CleanupInp{SiteID: req.SiteID})

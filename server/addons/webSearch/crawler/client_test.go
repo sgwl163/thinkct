@@ -203,15 +203,15 @@ func TestHTMLExtraction(t *testing.T) {
 
 func TestImageMetadataScopeAndDirectives(t *testing.T) {
 	c := scripted(t)
-	p, err := c.parse(testOrigin+"/page", []byte(`<base href="/assets/"><meta property="og:image:secure_url" content="https://blocked.example/image.jpg"><meta property="og:image" content="preview.jpg"><meta name="twitter:image" content="https://example.org/twitter.jpg">`), "text/html", nil, policy{})
+	p, err := c.parse(t.Context(), testOrigin+"/page", []byte(`<base href="/assets/"><meta property="og:image:secure_url" content="https://blocked.example/image.jpg"><meta property="og:image" content="preview.jpg"><meta name="twitter:image" content="https://example.org/twitter.jpg">`), "text/html", nil, policy{})
 	if err != nil || p.ImageURL != testOrigin+"/assets/preview.jpg" {
 		t.Fatalf("image fallback and base resolution = %q, err=%v", p.ImageURL, err)
 	}
-	p, err = c.parse(testOrigin+"/page", []byte(`<meta property="og:image" content="https://example.org/preview.jpg"><meta name="robots" content="noimageindex">`), "text/html", nil, policy{})
+	p, err = c.parse(t.Context(), testOrigin+"/page", []byte(`<meta property="og:image" content="https://example.org/preview.jpg"><meta name="robots" content="noimageindex">`), "text/html", nil, policy{})
 	if err != nil || p.ImageURL != "" {
 		t.Fatalf("noimageindex image = %q, err=%v", p.ImageURL, err)
 	}
-	p, err = c.parse(testOrigin+"/page", []byte(`<meta property="og:image" content="https://example.org/preview.jpg"><meta name="robots" content="max-image-preview:none">`), "text/html", nil, policy{})
+	p, err = c.parse(t.Context(), testOrigin+"/page", []byte(`<meta property="og:image" content="https://example.org/preview.jpg"><meta name="robots" content="max-image-preview:none">`), "text/html", nil, policy{})
 	if err != nil || p.ImageURL != "" {
 		t.Fatalf("max-image-preview image = %q, err=%v", p.ImageURL, err)
 	}
@@ -241,7 +241,7 @@ func TestIndexAndFollowIndependent(t *testing.T) {
 func TestCanonicalAndLimits(t *testing.T) {
 	c := scripted(t)
 	for _, href := range []string{"/denied", "https://other.org/page", "http://example.org/page"} {
-		p, err := c.parse(testOrigin+"/actual", []byte(`<link rel="canonical" href="`+href+`"><p>body`), "text/html", nil, policy{rules: []rule{{path: "/denied"}}})
+		p, err := c.parse(t.Context(), testOrigin+"/actual", []byte(`<link rel="canonical" href="`+href+`"><p>body`), "text/html", nil, policy{rules: []rule{{path: "/denied"}}})
 		if err != nil || p.URL != testOrigin+"/actual" || p.Snippet != "body" || p.PublishedAt != nil {
 			t.Errorf("canonical %q: %+v, %v", href, p, err)
 		}
@@ -251,11 +251,11 @@ func TestCanonicalAndLimits(t *testing.T) {
 	for i := 0; i < 1002; i++ {
 		fmt.Fprintf(&b, `<a href="%d"></a>`, i)
 	}
-	p, err := c.parse(testOrigin+"/", []byte(b.String()), "text/html; charset=utf-8", nil, policy{})
+	p, err := c.parse(t.Context(), testOrigin+"/", []byte(b.String()), "text/html; charset=utf-8", nil, policy{})
 	if err != nil || p.Title != strings.Repeat("界", 500) || len(p.Links) != 1000 || p.Links[999] != testOrigin+"/dir/999" {
 		t.Fatalf("clipping: %d links, %v", len(p.Links), err)
 	}
-	p, err = c.parse(testOrigin+"/", []byte("<p>\xd6\xd0\xce\xc4</p>"), "text/html; charset=gbk", nil, policy{})
+	p, err = c.parse(t.Context(), testOrigin+"/", []byte("<p>\xd6\xd0\xce\xc4</p>"), "text/html; charset=gbk", nil, policy{})
 	if err != nil || p.Text != "中文" {
 		t.Errorf("charset: %q, %v", p.Text, err)
 	}
@@ -267,5 +267,58 @@ func TestPacingHonorsContext(t *testing.T) {
 	defer cancel()
 	if _, err := c.Fetch(ctx, testOrigin); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("pacing error: %v", err)
+	}
+}
+
+func TestImageStatsLimitsAndDirectives(t *testing.T) {
+	c := scripted(t)
+	var body strings.Builder
+	for i := 0; i < maxImageCandidates+5; i++ {
+		fmt.Fprintf(&body, `<img src="https://example.org/image-%d.jpg">`, i)
+	}
+	page, err := c.parse(t.Context(), testOrigin+"/page", []byte(body.String()), "text/html", nil, policy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.ImageStats.Candidates != maxImageCandidates+5 || page.ImageStats.Kept != maxImages || len(page.Images) != maxImages || page.ImageStats.LimitFiltered != maxImageCandidates+5-maxImages {
+		t.Fatalf("image limits not counted: stats=%+v images=%d", page.ImageStats, len(page.Images))
+	}
+
+	page, err = c.parse(t.Context(), testOrigin+"/page", []byte(`<img src="https://example.org/a.jpg"><img src="https://example.org/b.jpg"><meta name="robots" content="noimageindex">`), "text/html", nil, policy{})
+	if err != nil || len(page.Images) != 0 || page.ImageStats.Candidates != 2 || page.ImageStats.Filtered != 2 || page.ImageStats.DirectiveFiltered != 2 {
+		t.Fatalf("noimageindex stats=%+v images=%d err=%v", page.ImageStats, len(page.Images), err)
+	}
+}
+
+func TestImageStatsScopeQualityRobotsAndLongURLDedup(t *testing.T) {
+	c := scripted(t)
+	longURL := testOrigin + "/" + strings.Repeat("x", maxImageURL)
+	body := `<img src="https://example.org/blocked.jpg"><img src="https://example.org/icon.jpg" class="icon">` +
+		`<img src="` + longURL + `"><img src="` + longURL + `">` +
+		`<img src="https://example.org/duplicate.jpg"><img src="https://example.org/duplicate.jpg">`
+	page, err := c.parse(t.Context(), testOrigin+"/page", []byte(body), "text/html", nil, policy{rules: []rule{{path: "/blocked.jpg"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.ImageStats.Candidates != 6 || page.ImageStats.RobotsFiltered != 1 || page.ImageStats.QualityFiltered != 1 || page.ImageStats.ScopeFiltered != 2 || page.ImageStats.Duplicates != 1 || page.ImageStats.Filtered != 4 || len(page.Images) != 1 {
+		t.Fatalf("filter, duplicate and long URL stats=%+v images=%d", page.ImageStats, len(page.Images))
+	}
+}
+
+func TestImagePolicyTemporaryFailureRetriesAndRecovers(t *testing.T) {
+	c := scripted(t,
+		reply{url: testOrigin + "/robots.txt", status: 404},
+		reply{url: testOrigin + "/page", status: 200, body: `<img src="https://other.org/image.jpg">`},
+		reply{url: "https://other.org/robots.txt", status: 503},
+		reply{url: testOrigin + "/page", status: 200, body: `<img src="https://other.org/image.jpg">`},
+		reply{url: "https://other.org/robots.txt", status: 404},
+	)
+	first, err := c.Fetch(t.Context(), testOrigin+"/page")
+	if !errors.Is(err, ErrImagePolicyUnavailable) || !first.ImageStats.PolicyError || len(first.Images) != 0 {
+		t.Fatalf("temporary policy failure page=%+v err=%v", first, err)
+	}
+	second, err := c.Fetch(t.Context(), testOrigin+"/page")
+	if err != nil || second.ImageStats.PolicyError || len(second.Images) != 1 || second.ImageStats.Kept != 1 {
+		t.Fatalf("policy recovery page=%+v err=%v", second, err)
 	}
 }

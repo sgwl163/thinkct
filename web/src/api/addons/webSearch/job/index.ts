@@ -23,7 +23,48 @@ interface PageResult<T> extends PageParams {
   totalCount: number;
 }
 
-type ListParams = PageParams & { siteId?: number; jobId?: number };
+interface JobScope {
+  siteId?: number;
+  jobId?: number;
+}
+
+type ListParams = PageParams & JobScope;
+
+export type ImageBucket =
+  'scope' | 'robots' | 'quality' | 'limit' | 'directive' | 'duplicates' | 'policyError';
+
+export interface ImageStatsSnapshot {
+  candidates: number;
+  inserted: number;
+  duplicates: number;
+  filtered: number;
+  scopeFiltered: number;
+  robotsFiltered: number;
+  qualityFiltered: number;
+  limitFiltered: number;
+  directiveFiltered: number;
+}
+
+export interface ImageStatsSummary extends ImageStatsSnapshot {
+  processedPages: number;
+  policyErrorPages: number;
+  policyRetryPages: number;
+  coveragePages: number;
+  coverageComplete: boolean;
+}
+
+interface ImageStatsResult {
+  selection: { jobId: number; siteId: number; status: string } | null;
+  summary: ImageStatsSummary | null;
+  updatedAt: string | null;
+}
+
+export function ImageStats(params: JobScope, signal?: AbortSignal) {
+  return http.request<ImageStatsResult>(
+    { url: '/webSearch/job/image-stats', method: 'get', params, signal },
+    { isShowErrorMessage: false }
+  );
+}
 
 export function List(params: ListParams) {
   return http.request<PageResult<CrawlJob>>({ url: '/webSearch/job/list', method: 'get', params });
@@ -42,6 +83,8 @@ export interface FrontierRow {
   attempts: number;
   lastError: string;
   title?: string;
+  imageStats?: ImageStatsSnapshot | null;
+  imagePolicyError?: boolean;
 }
 
 export interface CrawlRecord extends FrontierRow {
@@ -79,7 +122,7 @@ export interface FrontierStats {
   failed: number;
 }
 
-export function URLs(params: ListParams) {
+export function URLs(params: ListParams & { imageBucket?: ImageBucket }) {
   return http.request<PageResult<FrontierRow>>({
     url: '/webSearch/job/urls',
     method: 'get',

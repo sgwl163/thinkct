@@ -35,6 +35,46 @@ type sSysSearch struct{}
 type sSysSite struct{}
 type sSysJob struct{}
 
+type siteLinkRow struct {
+	SiteID int64  `orm:"site_id"`
+	Title  string `orm:"title"`
+	URL    string `orm:"url"`
+	Sort   int    `orm:"sort"`
+	Status int    `orm:"status"`
+}
+
+func loadSiteLinks(ctx context.Context, siteIDs []int64) (map[int64][]sysin.SiteLink, error) {
+	linksBySite := make(map[int64][]sysin.SiteLink, len(siteIDs))
+	if len(siteIDs) == 0 {
+		return linksBySite, nil
+	}
+	var rows []siteLinkRow
+	if err := g.DB().Model("hg_websearch_site_link").Ctx(ctx).WhereIn("site_id", siteIDs).Where("status", 1).OrderAsc("sort,id").Scan(&rows); err != nil {
+		return nil, gerror.Wrap(err, "读取搜索站点子链接失败")
+	}
+	for _, row := range rows {
+		linksBySite[row.SiteID] = append(linksBySite[row.SiteID], sysin.SiteLink{Title: row.Title, URL: row.URL, Sort: row.Sort, Status: row.Status})
+	}
+	return linksBySite, nil
+}
+
+func isSiteHomepage(rawURL, startURL string) bool {
+	normalizedURL, err := crawler.Normalize(rawURL, "")
+	if err != nil {
+		return false
+	}
+	normalizedStart, err := crawler.Normalize(startURL, "")
+	return err == nil && normalizedURL == normalizedStart
+}
+
+// siteLinkHomepageOnly 只把站点子链接挂到该站点配置的起始页面，避免新闻、论坛等详情页重复显示。
+func siteLinkHomepageOnly(rawURL, startURL string, links []sysin.SiteLink) []sysin.SiteLink {
+	if len(links) == 0 || !isSiteHomepage(rawURL, startURL) {
+		return nil
+	}
+	return links
+}
+
 func init() {
 	service.RegisterSysSearch(&sSysSearch{})
 	service.RegisterSysSite(&sSysSite{})
@@ -48,84 +88,56 @@ func (s *sSysSearch) Search(ctx context.Context, in *sysin.SearchInp) (*sysin.Se
 	if err := in.Filter(ctx); err != nil {
 		return nil, err
 	}
-	var rows []struct {
-		ID           int64  `orm:"id"`
-		Name         string `orm:"name"`
-		StartURL     string `orm:"start_url"`
-		AllowedHosts string `orm:"allowed_hosts"`
+	_, blocked, err := searchTermSettings(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if err := g.DB().Model(siteTable).Ctx(ctx).Where("status", 1).WhereNull("deleted_at").Fields("id,name,start_url,allowed_hosts").Scan(&rows); err != nil {
-		return nil, gerror.Wrap(err, "读取已启用搜索站点失败")
+	if err := checkSearchQuery(in.Query, blocked); err != nil {
+		return nil, err
 	}
-	siteIDs := make([]int64, 0, len(rows))
-	hosts := map[string]bool{}
-	for _, row := range rows {
-		siteIDs = append(siteIDs, row.ID)
-		var allowed []string
-		if json.Unmarshal([]byte(row.AllowedHosts), &allowed) != nil {
-			allowed = strings.Split(row.AllowedHosts, ",")
-		}
-		if startHost, err := hostFromURL(row.StartURL); err == nil {
-			allowed = append(allowed, startHost)
-		}
-		for _, host := range allowed {
-			host, err := idna.Lookup.ToASCII(strings.TrimSuffix(strings.TrimSpace(host), "."))
-			if err == nil && host != "" {
-				hosts[strings.ToLower(host)] = true
-			}
-		}
+	result, err := searchOrganic(ctx, in, blocked)
+	if err != nil {
+		return nil, err
 	}
-	if in.Site != "" {
-		host := strings.TrimSuffix(strings.TrimSpace(in.Site), ".")
-		if strings.ContainsAny(host, ":/@?#") {
-			return nil, gerror.New("站点筛选必须使用主机名")
-		}
-		host, err := idna.Lookup.ToASCII(host)
-		if err != nil {
-			return nil, gerror.New("站点筛选主机名无效")
-		}
-		host = strings.ToLower(host)
-		if !hosts[host] {
-			return &sysin.SearchModel{Query: in.Query, HighlightTerms: buildSearchPlan(in.Query).HighlightTerms(), Results: []sysin.SearchResult{}, Page: in.Page, PageSize: in.PageSize}, nil
-		}
-		matched := make([]int64, 0, len(rows))
-		for _, row := range rows {
-			allowed := []string{}
-			if json.Unmarshal([]byte(row.AllowedHosts), &allowed) != nil {
-				allowed = strings.Split(row.AllowedHosts, ",")
-			}
-			match := false
-			for _, allowedHost := range allowed {
-				if strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(allowedHost), "."), host) {
-					match = true
-					break
-				}
-			}
-			if !match {
-				if startHost, startErr := hostFromURL(row.StartURL); startErr == nil {
-					match = startHost == host
-				}
-			}
-			if match {
-				matched = append(matched, row.ID)
-			}
-		}
-		siteIDs = matched
+	attachExtensions(ctx, in, result)
+	return result, nil
+}
+
+// 零结果也可以展示扩展，扩展失败不影响自然结果或广告统计。
+func attachExtensions(ctx context.Context, in *sysin.SearchInp, result *sysin.SearchModel) {
+	if in.Page != 1 {
+		return
 	}
-	if len(siteIDs) == 0 {
-		return &sysin.SearchModel{Query: in.Query, HighlightTerms: buildSearchPlan(in.Query).HighlightTerms(), Results: []sysin.SearchResult{}, Page: in.Page, PageSize: in.PageSize}, nil
+	extensions, err := service.SysExtension().Match(ctx, in)
+	if err != nil {
+		g.Log().Warningf(ctx, "webSearch 搜索扩展不可用，已跳过：%v", err)
+		return
+	}
+	result.Extensions = extensions
+}
+
+func searchOrganic(ctx context.Context, in *sysin.SearchInp, blocked []string) (*sysin.SearchModel, error) {
+	plan := buildSearchPlan(in.Query)
+	sites, err := loadSearchSites(ctx, in.Site)
+	if err != nil {
+		return nil, err
+	}
+	if len(sites) == 0 {
+		return &sysin.SearchModel{Query: in.Query, HighlightTerms: plan.HighlightTerms(), Results: []sysin.SearchResult{}, Page: in.Page, PageSize: in.PageSize}, nil
+	}
+	siteIDs := make([]int64, 0, len(sites))
+	for _, site := range sites {
+		siteIDs = append(siteIDs, site.ID)
 	}
 	start := time.Now()
 	periodCutoff := periodStart(in.Period)
 	mod := g.DB().Model(documentTable+" d").Ctx(ctx).
 		LeftJoin(documentContentTable+" c", "c.document_id=d.id").
-		LeftJoin(documentImageTable+" i", "i.document_id=d.id").
 		LeftJoin(siteTable+" s", "s.id=d.site_id").
 		WhereIn("d.site_id", siteIDs).
 		Where("d.status", 1).
 		Where("s.status", 1).
 		WhereNull("s.deleted_at")
-	plan := buildSearchPlan(in.Query)
 	candidateWhere, matchArgs := searchCandidateWhere(plan)
 	mod = mod.Where(candidateWhere, matchArgs...)
 	if !periodCutoff.IsZero() {
@@ -137,9 +149,11 @@ func (s *sSysSearch) Search(ctx context.Context, in *sysin.SearchInp) (*sysin.Se
 	}
 	var resultRows []struct {
 		ID           int64       `orm:"id"`
+		SiteID       int64       `orm:"site_id"`
 		URL          string      `orm:"url"`
 		Title        string      `orm:"title"`
 		SiteName     string      `orm:"site_name"`
+		SiteLogoURL  string      `orm:"site_logo_url"`
 		Snippet      string      `orm:"snippet"`
 		ImageURL     string      `orm:"image_url"`
 		StartURL     string      `orm:"start_url"`
@@ -147,11 +161,12 @@ func (s *sSysSearch) Search(ctx context.Context, in *sysin.SearchInp) (*sysin.Se
 		PublishedAt  *gtime.Time `orm:"published_at"`
 	}
 	scoreExpr, scoreArgs := searchScoreExpression(plan)
-	fields := "d.id,d.url,d.title,s.name AS site_name,d.snippet,i.image_url,s.start_url,s.allowed_hosts,d.published_at"
-	sql := "SELECT " + fields + ", " + scoreExpr + " AS relevance_score " +
+	fields := "d.id,d.site_id,d.url,d.title,s.name AS site_name,s.logo_url AS site_logo_url,d.snippet,i.image_url,s.start_url,s.allowed_hosts,d.published_at"
+	// 查询时使用站点权重，调整排序无需重新抓取已收录的页面。
+	sql := "SELECT " + fields + ", (" + scoreExpr + ") * s.qp_weight AS relevance_score " +
 		"FROM `" + documentTable + "` AS d " +
 		"LEFT JOIN `" + documentContentTable + "` AS c ON c.document_id=d.id " +
-		"LEFT JOIN `" + documentImageTable + "` AS i ON i.document_id=d.id " +
+		"LEFT JOIN `" + documentImageTable + "` AS i ON i.document_id=d.id AND i.sort=0 " +
 		"LEFT JOIN `" + siteTable + "` AS s ON s.id=d.site_id " +
 		"WHERE d.site_id IN (?) AND d.status=1 AND s.status=1 AND s.deleted_at IS NULL AND " + candidateWhere
 	args := append([]any{}, scoreArgs...)
@@ -166,30 +181,33 @@ func (s *sSysSearch) Search(ctx context.Context, in *sysin.SearchInp) (*sysin.Se
 	if err = g.DB().GetScan(ctx, &resultRows, sql, args...); err != nil {
 		return nil, gerror.Wrap(err, "查询搜索结果失败")
 	}
+	officialHosts, err := activeOfficialHosts(ctx)
+	if err != nil {
+		return nil, gerror.Wrap(err, "读取官网认证状态失败")
+	}
+	siteIDList := make([]int64, 0, len(resultRows))
+	seenSiteIDs := make(map[int64]bool, len(resultRows))
+	for _, row := range resultRows {
+		if !seenSiteIDs[row.SiteID] {
+			seenSiteIDs[row.SiteID] = true
+			siteIDList = append(siteIDList, row.SiteID)
+		}
+	}
+	linksBySite, err := loadSiteLinks(ctx, siteIDList)
+	if err != nil {
+		return nil, err
+	}
 	results := make([]sysin.SearchResult, 0, len(resultRows))
 	for _, row := range resultRows {
-		result := sysin.SearchResult{ID: fmt.Sprint(row.ID), URL: row.URL, Title: row.Title, SiteName: row.SiteName, Snippet: row.Snippet}
-		imageHost := ""
-		if row.ImageURL != "" && len(row.ImageURL) <= 2048 && !strings.Contains(row.ImageURL, `\`) {
-			if imageURL, parseErr := url.Parse(row.ImageURL); parseErr == nil && strings.EqualFold(imageURL.Scheme, "https") && imageURL.User == nil && imageURL.Opaque == "" && (imageURL.Port() == "" || imageURL.Port() == "443") {
-				if host, hostErr := idna.Lookup.ToASCII(strings.TrimSuffix(imageURL.Hostname(), ".")); hostErr == nil {
-					imageHost = strings.ToLower(host)
-				}
+		official := false
+		if resultURL, parseErr := url.Parse(row.URL); parseErr == nil && (resultURL.Scheme == "http" || resultURL.Scheme == "https") && resultURL.User == nil {
+			if host, hostErr := idna.Lookup.ToASCII(strings.TrimSuffix(resultURL.Hostname(), ".")); hostErr == nil {
+				official = officialHosts[strings.ToLower(host)] && isSiteHomepage(row.URL, row.StartURL)
 			}
 		}
-		allowed := []string{}
-		if json.Unmarshal([]byte(row.AllowedHosts), &allowed) != nil {
-			allowed = strings.Split(row.AllowedHosts, ",")
-		}
-		if startHost, startErr := hostFromURL(row.StartURL); startErr == nil {
-			allowed = append(allowed, startHost)
-		}
-		for _, allowedHost := range allowed {
-			allowedHost, hostErr := idna.Lookup.ToASCII(strings.TrimSuffix(strings.TrimSpace(allowedHost), "."))
-			if hostErr == nil && imageHost != "" && strings.EqualFold(strings.ToLower(allowedHost), imageHost) {
-				result.ImageURL = row.ImageURL
-				break
-			}
+		result := sysin.SearchResult{ID: fmt.Sprint(row.ID), URL: row.URL, Title: row.Title, SiteName: row.SiteName, SiteLogoURL: row.SiteLogoURL, SiteLinks: siteLinkHomepageOnly(row.URL, row.StartURL, linksBySite[row.SiteID]), Official: official, Snippet: row.Snippet}
+		if row.ImageURL != "" {
+			result.ImageURL = searchImageURL(row.ImageURL, searchAllowedHosts(row.StartURL, row.AllowedHosts))
 		}
 		if row.PublishedAt != nil {
 			result.PublishedAt = row.PublishedAt.UTC().Format(time.RFC3339)
@@ -199,7 +217,7 @@ func (s *sSysSearch) Search(ctx context.Context, in *sysin.SearchInp) (*sysin.Se
 	main, recommendations := splitResults(results, in.PageSize)
 	return &sysin.SearchModel{
 		Query: in.Query, HighlightTerms: plan.HighlightTerms(), Results: main,
-		RelatedSearches: relatedSearches(plan.Phrase, results), Recommendations: recommendations,
+		RelatedSearches: allowedSearchTerms(relatedSearches(plan.Phrase, results), blocked), Recommendations: recommendations,
 		Total: int64(total), Page: in.Page, PageSize: in.PageSize,
 		HasMore: in.Page < 100 && in.Page*in.PageSize < total, ResponseTime: time.Since(start).Milliseconds(),
 	}, nil
@@ -282,7 +300,8 @@ func (s *sSysSite) List(ctx context.Context, in *sysin.SiteListInp) ([]*sysin.Si
 	}
 	mod := g.DB().Model(siteTable).Ctx(ctx).WhereNull("deleted_at")
 	if in.Keyword != "" {
-		mod = mod.WhereLike("name", "%"+strings.TrimSpace(in.Keyword)+"%")
+		keyword := "%" + strings.TrimSpace(in.Keyword) + "%"
+		mod = mod.Where("(name LIKE ? OR start_url LIKE ?)", keyword, keyword)
 	}
 	if in.Status == 1 || in.Status == 2 {
 		mod = mod.Where("status", in.Status)
@@ -296,17 +315,27 @@ func (s *sSysSite) List(ctx context.Context, in *sysin.SiteListInp) ([]*sysin.Si
 		Name              string      `orm:"name"`
 		StartURL          string      `orm:"start_url"`
 		AllowedHosts      string      `orm:"allowed_hosts"`
+		LogoURL           string      `orm:"logo_url"`
 		IncludePatterns   string      `orm:"include_patterns"`
 		ExcludePatterns   string      `orm:"exclude_patterns"`
 		Status            int         `orm:"status"`
 		MaxPages          int         `orm:"max_pages"`
 		MaxDepth          int         `orm:"max_depth"`
 		RequestIntervalMS int         `orm:"request_interval_ms"`
+		QPWeight          float64     `orm:"qp_weight"`
 		LastCrawledAt     *gtime.Time `orm:"last_crawled_at"`
 		LastError         string      `orm:"last_error"`
 	}
 	if err = mod.OrderDesc("id").Page(in.Page, in.PerPage).Scan(&rows); err != nil {
 		return nil, 0, gerror.Wrap(err, "查询搜索站点失败")
+	}
+	siteIDs := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		siteIDs = append(siteIDs, row.ID)
+	}
+	linksBySite, err := loadSiteLinksAll(ctx, siteIDs)
+	if err != nil {
+		return nil, 0, err
 	}
 	list := make([]*sysin.SiteModel, 0, len(rows))
 	for _, r := range rows {
@@ -318,10 +347,26 @@ func (s *sSysSite) List(ctx context.Context, in *sysin.SiteListInp) ([]*sysin.Si
 		if err != nil {
 			return nil, 0, err
 		}
-		list = append(list, &sysin.SiteModel{ID: r.ID, Name: r.Name, StartURL: r.StartURL, AllowedHosts: hosts, IncludePatterns: includes, ExcludePatterns: excludes, Status: r.Status, MaxPages: r.MaxPages, MaxDepth: r.MaxDepth, RequestIntervalMS: r.RequestIntervalMS, LastCrawledAt: r.LastCrawledAt, LastError: r.LastError})
+		list = append(list, &sysin.SiteModel{ID: r.ID, Name: r.Name, StartURL: r.StartURL, LogoURL: r.LogoURL, SiteLinks: linksBySite[r.ID], AllowedHosts: hosts, IncludePatterns: includes, ExcludePatterns: excludes, Status: r.Status, MaxPages: r.MaxPages, MaxDepth: r.MaxDepth, RequestIntervalMS: r.RequestIntervalMS, QPWeight: r.QPWeight, LastCrawledAt: r.LastCrawledAt, LastError: r.LastError})
 	}
 	return list, total, nil
 }
+
+func loadSiteLinksAll(ctx context.Context, siteIDs []int64) (map[int64][]sysin.SiteLink, error) {
+	linksBySite := make(map[int64][]sysin.SiteLink, len(siteIDs))
+	if len(siteIDs) == 0 {
+		return linksBySite, nil
+	}
+	var rows []siteLinkRow
+	if err := g.DB().Model("hg_websearch_site_link").Ctx(ctx).WhereIn("site_id", siteIDs).OrderAsc("sort,id").Scan(&rows); err != nil {
+		return nil, gerror.Wrap(err, "读取搜索站点子链接失败")
+	}
+	for _, row := range rows {
+		linksBySite[row.SiteID] = append(linksBySite[row.SiteID], sysin.SiteLink{Title: row.Title, URL: row.URL, Sort: row.Sort, Status: row.Status})
+	}
+	return linksBySite, nil
+}
+
 func (s *sSysSite) Edit(ctx context.Context, in *sysin.SiteEditInp) error {
 	if err := in.Filter(ctx); err != nil {
 		return err
@@ -337,6 +382,12 @@ func (s *sSysSite) Edit(ctx context.Context, in *sysin.SiteEditInp) error {
 		return gerror.New("起始 URL 无效或不符合抓取规则，请检查包含和排除条件")
 	}
 	data := g.Map{"name": strings.TrimSpace(in.Name), "start_url": in.StartURL, "allowed_hosts": string(encoded), "status": in.Status, "max_pages": in.MaxPages, "max_depth": in.MaxDepth, "request_interval_ms": in.RequestIntervalMS}
+	if in.LogoURL != nil {
+		data["logo_url"] = *in.LogoURL
+	}
+	if in.QPWeight != nil {
+		data["qp_weight"] = *in.QPWeight
+	}
 	// Older clients omit these fields. Only an explicit empty array clears a rule set.
 	if in.ID == 0 || in.IncludePatterns != nil {
 		value, _ := json.Marshal(includePatterns)
@@ -346,22 +397,52 @@ func (s *sSysSite) Edit(ctx context.Context, in *sysin.SiteEditInp) error {
 		value, _ := json.Marshal(excludePatterns)
 		data["exclude_patterns"] = string(value)
 	}
-	if in.ID > 0 {
-		res, err := g.DB().Model(siteTable).Ctx(ctx).Where("id", in.ID).WhereNull("deleted_at").Data(data).Update()
-		if err != nil {
-			return gerror.Wrap(err, "更新搜索站点失败")
+	var siteID int64
+	err = g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
+		if in.ID > 0 {
+			res, txErr := tx.Model(siteTable).Ctx(ctx).Where("id", in.ID).WhereNull("deleted_at").Data(data).Update()
+			if txErr != nil {
+				return gerror.Wrap(txErr, "更新搜索站点失败")
+			}
+			changed, txErr := res.RowsAffected()
+			if txErr != nil {
+				return txErr
+			}
+			if changed == 0 {
+				var exists int
+				txErr = tx.Model(siteTable).Ctx(ctx).Where("id", in.ID).WhereNull("deleted_at").Fields("id").Scan(&exists)
+				if txErr != nil {
+					return txErr
+				}
+				if exists == 0 {
+					return gerror.New("搜索站点不存在")
+				}
+			}
+			siteID = in.ID
+		} else {
+			var txErr error
+			siteID, txErr = tx.Model(siteTable).Ctx(ctx).Data(data).InsertAndGetId()
+			if txErr != nil {
+				return gerror.Wrap(txErr, "新增搜索站点失败")
+			}
 		}
-		n, _ := res.RowsAffected()
-		if n == 0 {
-			return gerror.New("搜索站点不存在")
+		if in.SiteLinks != nil {
+			if _, txErr := tx.Model("hg_websearch_site_link").Ctx(ctx).Where("site_id", siteID).Delete(); txErr != nil {
+				return gerror.Wrap(txErr, "清理搜索站点子链接失败")
+			}
+			for _, link := range *in.SiteLinks {
+				if _, txErr := tx.Model("hg_websearch_site_link").Ctx(ctx).Data(g.Map{
+					"site_id": siteID, "title": link.Title, "url": link.URL, "sort": link.Sort, "status": link.Status,
+				}).Insert(); txErr != nil {
+					return gerror.Wrap(txErr, "保存搜索站点子链接失败")
+				}
+			}
 		}
 		return nil
-	}
-	if _, err := g.DB().Model(siteTable).Ctx(ctx).Data(data).Insert(); err != nil {
-		return gerror.Wrap(err, "新增搜索站点失败")
-	}
-	return nil
+	})
+	return err
 }
+
 func (s *sSysSite) Delete(ctx context.Context, in *sysin.SiteDeleteInp) error {
 	if err := in.Filter(ctx); err != nil {
 		return err
@@ -372,6 +453,7 @@ func (s *sSysSite) Delete(ctx context.Context, in *sysin.SiteDeleteInp) error {
 	}
 	return nil
 }
+
 func (s *sSysSite) StartCrawl(ctx context.Context, in *sysin.SiteCrawlInp) (int64, error) {
 	if err := g.Validator().Data(in).Run(ctx); err != nil {
 		return 0, err.Current()
@@ -391,7 +473,7 @@ func (s *sSysSite) StartCrawl(ctx context.Context, in *sysin.SiteCrawlInp) (int6
 	var id int64
 	err = g.DB().Transaction(ctx, func(ctx context.Context, tx gdb.TX) error {
 		var insertErr error
-		id, insertErr = tx.Model(jobTable).Ctx(ctx).Data(g.Map{"site_id": row.ID, "status": "queued"}).InsertAndGetId()
+		id, insertErr = tx.Model(jobTable).Ctx(ctx).Data(g.Map{"site_id": row.ID, "status": "queued", "image_stats_version": 1}).InsertAndGetId()
 		if insertErr != nil {
 			return gerror.Wrap(insertErr, "创建抓取任务失败")
 		}
@@ -439,7 +521,19 @@ func (s *sSysJob) List(ctx context.Context, in *sysin.JobListInp) ([]*sysin.JobM
 	}
 	return ptrJobs(rows), total, nil
 }
-func (s *sSysJob) URLs(ctx context.Context, in *sysin.FrontierListInp) ([]*sysin.FrontierModel, int, error) {
+func (s *sSysJob) URLs(ctx context.Context, in *sysin.FrontierImageListInp) ([]*sysin.FrontierModel, int, error) {
+	if err := in.Filter(ctx); err != nil {
+		return nil, 0, err
+	}
+	if in.JobID > 0 && in.SiteID > 0 {
+		matches, err := g.DB().Model(jobTable).Ctx(ctx).Where("id", in.JobID).Where("site_id", in.SiteID).Count()
+		if err != nil {
+			return nil, 0, err
+		}
+		if matches == 0 {
+			return nil, 0, gerror.New("抓取任务不存在或不属于当前站点")
+		}
+	}
 	if in.Page < 1 {
 		in.Page = 1
 	}
@@ -456,16 +550,18 @@ func (s *sSysJob) URLs(ctx context.Context, in *sysin.FrontierListInp) ([]*sysin
 	if in.SiteID > 0 {
 		mod = mod.Where("f.site_id", in.SiteID)
 	}
+	mod = applyImageBucket(mod, in.ImageBucket)
 	total, err := mod.Clone().Count()
 	if err != nil {
 		return nil, 0, gerror.Wrap(err, "统计抓取 URL 失败")
 	}
 	var rows []sysin.FrontierModel
-	if err = mod.Fields("f.id,f.job_id,f.site_id,f.url,f.status,f.attempts,f.last_error,d.title").OrderDesc("f.id").Page(in.Page, in.PerPage).Scan(&rows); err != nil {
+	if err = mod.Fields("f.id,f.job_id,f.site_id,f.url,f.status,f.attempts,f.last_error,d.title,f.image_candidates,f.image_inserted,f.image_duplicates,f.image_filtered,f.image_scope_filtered,f.image_robots_filtered,f.image_quality_filtered,f.image_limit_filtered,f.image_directive_filtered,f.image_policy_error").OrderDesc("f.id").Page(in.Page, in.PerPage).Scan(&rows); err != nil {
 		return nil, 0, gerror.Wrap(err, "查询抓取 URL 失败")
 	}
 	out := make([]*sysin.FrontierModel, len(rows))
 	for i := range rows {
+		rows[i].SetImageStats()
 		out[i] = &rows[i]
 	}
 	return out, total, nil
@@ -541,5 +637,4 @@ func retryJob(ctx context.Context, job sysin.JobModel, start func(context.Contex
 	default:
 		return 0, gerror.New("当前任务状态不支持重试")
 	}
-
 }

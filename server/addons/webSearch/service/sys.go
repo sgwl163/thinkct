@@ -20,9 +20,25 @@ type (
 	}
 	ISysSearch interface {
 		PublicSearch(ctx context.Context, in *sysin.SearchInp) (*sysin.SearchModel, error)
+		Images(ctx context.Context, in *sysin.SearchInp) (*sysin.ImageSearchModel, error)
+		HotTerms(ctx context.Context) ([]string, error)
 		Click(ctx context.Context, in *sysin.ClickInp) error
 		Quality(ctx context.Context, days int) (*sysin.QualityModel, error)
+		Documents(ctx context.Context, in *sysin.DocumentListInp) ([]*sysin.DocumentListModel, int, error)
+		DocumentView(ctx context.Context, in *sysin.DocumentIDInp) (*sysin.DocumentDetailModel, error)
+		DocumentEdit(ctx context.Context, in *sysin.DocumentEditInp) error
+		DocumentDelete(ctx context.Context, in *sysin.DocumentIDInp) error
+		DocumentStatus(ctx context.Context, in *sysin.DocumentStatusInp) error
 		Search(ctx context.Context, in *sysin.SearchInp) (*sysin.SearchModel, error)
+	}
+	ISysExtension interface {
+		List(ctx context.Context, in *sysin.ExtensionListInp) ([]*sysin.ExtensionListModel, int, error)
+		View(ctx context.Context, in *sysin.ExtensionViewInp) (*sysin.ExtensionModel, error)
+		Edit(ctx context.Context, in *sysin.ExtensionEditInp) error
+		Delete(ctx context.Context, in *sysin.ExtensionDeleteInp) error
+		Status(ctx context.Context, in *sysin.ExtensionStatusInp) error
+		Preview(ctx context.Context, in *sysin.ExtensionPreviewInp) (*sysin.ExtensionPreviewModel, error)
+		Match(ctx context.Context, in *sysin.SearchInp) ([]sysin.SearchExtension, error)
 	}
 	ISysSite interface {
 		List(ctx context.Context, in *sysin.SiteListInp) ([]*sysin.SiteModel, int, error)
@@ -36,7 +52,8 @@ type (
 		List(ctx context.Context, in *sysin.JobListInp) ([]*sysin.JobModel, int, error)
 		Retry(ctx context.Context, id int64) (int64, error)
 		FailedURLs(ctx context.Context, in *sysin.FrontierListInp) ([]*sysin.FrontierModel, int, error)
-		URLs(ctx context.Context, in *sysin.FrontierListInp) ([]*sysin.FrontierModel, int, error)
+		URLs(ctx context.Context, in *sysin.FrontierImageListInp) ([]*sysin.FrontierModel, int, error)
+		ImageStats(ctx context.Context, in *sysin.JobImageStatsInp) (*sysin.JobImageStatsModel, error)
 		RetryURL(ctx context.Context, id int64) (int64, error)
 		Stats(ctx context.Context, siteID int64) ([]*sysin.FrontierStatsModel, error)
 		PreviewCleanup(ctx context.Context, in *sysin.CleanupInp) (*sysin.CleanupPreviewModel, error)
@@ -45,11 +62,12 @@ type (
 )
 
 var (
-	localSysConfig ISysConfig
-	localSysIndex  ISysIndex
-	localSysSearch ISysSearch
-	localSysSite   ISysSite
-	localSysJob    ISysJob
+	localSysExtension ISysExtension
+	localSysConfig    ISysConfig
+	localSysIndex     ISysIndex
+	localSysSearch    ISysSearch
+	localSysSite      ISysSite
+	localSysJob       ISysJob
 )
 
 func SysConfig() ISysConfig {
@@ -83,6 +101,17 @@ func SysSearch() ISysSearch {
 
 func RegisterSysSearch(i ISysSearch) {
 	localSysSearch = i
+}
+
+func SysExtension() ISysExtension {
+	if localSysExtension == nil {
+		panic("implement not found for interface ISysExtension, forgot register?")
+	}
+	return localSysExtension
+}
+
+func RegisterSysExtension(i ISysExtension) {
+	localSysExtension = i
 }
 
 func SysSite() ISysSite {

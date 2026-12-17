@@ -19,7 +19,7 @@ func TestOfficialLifecycleAndPermissions(t *testing.T) {
 		Version string
 	}
 	ddl := splitDDL(officialDDL)
-	if json.Unmarshal(metadata, &m) != nil || m.Version != "v1.0.6" || !logicRegistered || !slices.Contains(m.Tables, "hg_websearch_official") || len(ddl) != 1 || !strings.HasPrefix(ddl[0], "CREATE TABLE IF NOT EXISTS hg_websearch_official (") {
+	if json.Unmarshal(metadata, &m) != nil || m.Version != "v1.0.12" || !logicRegistered || !slices.Contains(m.Tables, "hg_websearch_official") || len(ddl) != 1 || !strings.HasPrefix(ddl[0], "CREATE TABLE IF NOT EXISTS hg_websearch_official (") {
 		t.Fatal("unexpected official schema")
 	}
 	for _, field := range []string{"submitted_version", "owner_version", "expires_at", "reviewer_id", "revoker_id", "idx_expiry", "idx_owner_status"} {

@@ -31,28 +31,117 @@
         :scroll-x="1300"
         :resize-height-offset="-10000"
       />
+      <section
+        v-if="canImageStats"
+        id="image-stats-panel"
+        aria-labelledby="image-stats-heading"
+        class="mt-4"
+      >
+        <n-divider><h2 id="image-stats-heading">图片抓取统计</h2></n-divider>
+        <form class="image-stats-controls" @submit.prevent="selectImageJob(draftJobId)">
+          <label for="image-stats-job-id">统计任务 ID</label>
+          <n-input-number
+            v-model:value="draftJobId"
+            :min="1"
+            :max="Number.MAX_SAFE_INTEGER"
+            :validator="Number.isSafeInteger"
+            :input-props="{ id: 'image-stats-job-id' }"
+            placeholder="输入任务 ID"
+            :show-button="false"
+          />
+          <n-button attr-type="submit" :disabled="draftJobId === null">查看任务</n-button>
+          <n-button :aria-pressed="imageJobId === undefined" @click="selectImageJob(null)">
+            自动选择
+          </n-button>
+        </form>
+        <p class="mt-2">
+          {{ imageJobId === undefined ? '自动选择任务' : `指定任务 #${imageJobId}` }}
+          · {{ siteId === undefined ? '全部站点' : `站点 #${siteId}` }}
+        </p>
+        <n-alert v-if="imageStatsError" type="error" class="mt-3" role="alert">
+          图片抓取统计加载失败：{{ imageStatsError }}
+          <n-button size="small" @click="refreshImageStats()">重试</n-button>
+        </n-alert>
+        <p v-if="loadingImageStats && !imageStats" role="status" class="mt-3">
+          正在加载图片抓取统计…
+        </p>
+        <n-empty
+          v-else-if="imageStats && !imageSelection"
+          :description="
+            imageJobId === undefined ? '当前站点范围内暂无抓取任务' : '当前站点范围内未找到指定任务'
+          "
+          class="mt-3"
+        />
+        <template v-if="imageSelection">
+          <p role="status" class="mt-3">
+            任务 #{{ imageSelection.jobId }} · 站点 #{{ imageSelection.siteId }} · 状态：{{
+              jobStatusLabel(imageSelection.status)
+            }}
+          </p>
+          <p class="mt-1">
+            更新时间：<time v-if="imageStats?.updatedAt" :datetime="imageStats.updatedAt">{{
+              imageUpdatedAt
+            }}</time
+            ><template v-else>未知</template>
+            <template v-if="imagePollingActive"> · 每 10 秒自动刷新</template>
+          </p>
+          <div class="image-stat-cards mt-3" :aria-busy="loadingImageStats">
+            <n-card v-for="metric in imageHeadlineMetrics" :key="metric.key" size="small">
+              <n-statistic :label="metric.label" :value="imageCount(metric.key)" />
+            </n-card>
+          </div>
+          <p class="mt-3">{{ imageCoverageText }}</p>
+          <div v-for="group in imageMetricGroups" :key="group.id" class="mt-3">
+            <h3 :id="group.id">{{ group.label }}</h3>
+            <div role="group" :aria-labelledby="group.id" class="image-stats-controls mt-2">
+              <template v-for="metric in group.metrics" :key="metric.key">
+                <n-button
+                  v-if="canURLs && metric.bucket"
+                  size="small"
+                  :type="imageBucket === metric.bucket ? 'primary' : 'default'"
+                  :aria-pressed="imageBucket === metric.bucket"
+                  aria-controls="job-url-results"
+                  :disabled="imageCount(metric.key) === '未知'"
+                  @click="setImageBucket(imageBucket === metric.bucket ? undefined : metric.bucket)"
+                  >{{ metric.label }}：{{ imageCount(metric.key) }}</n-button
+                >
+                <span v-else>{{ metric.label }}：{{ imageCount(metric.key) }}</span>
+              </template>
+            </div>
+          </div>
+        </template>
+      </section>
       <template v-if="canURLs">
-        <n-divider>抓取 URL 结果</n-divider>
-        <n-data-table
-          :columns="urlColumns"
-          :data="urls?.list || []"
-          :loading="loadingURLs"
-          :row-key="(row) => row.id"
-          :scroll-x="1400"
-        />
-        <n-pagination
-          v-model:page="urlPage"
-          :page-size="pageSize"
-          :item-count="urls?.totalCount || 0"
-          class="mt-4 justify-end"
-        />
+        <n-divider><h2 id="job-urls-heading">抓取 URL 结果</h2></n-divider>
+        <section id="job-url-results" aria-labelledby="job-urls-heading">
+          <div class="image-stats-controls mb-3">
+            <p role="status">{{ urlScopeText }}</p>
+            <n-button v-if="imageBucketLabel" size="small" @click="setImageBucket(undefined)">
+              清除图片筛选
+            </n-button>
+          </div>
+          <n-data-table
+            :columns="urlColumns"
+            :data="urls?.list || []"
+            :loading="loadingURLs || resolvingImageSelection"
+            :row-key="(row) => row.id"
+            :scroll-x="canImageStats ? 1740 : 1400"
+          />
+          <n-pagination
+            v-model:page="urlPage"
+            :page-size="pageSize"
+            :item-count="urls?.totalCount || 0"
+            class="mt-4 justify-end"
+          />
+        </section>
       </template>
       <template v-if="canFailures">
         <n-divider>可重试失败链接</n-divider>
+        <p v-if="canImageStats" class="mb-3">{{ resultScopeText }}</p>
         <n-data-table
           :columns="failedColumns"
           :data="failures?.list || []"
-          :loading="loadingFailures"
+          :loading="loadingFailures || resolvingImageSelection"
           :row-key="(row) => row.id"
           :scroll-x="1200"
         />
@@ -69,12 +158,22 @@
 </template>
 
 <script lang="ts" setup>
-  import { computed, h, reactive, ref } from 'vue';
-  import { useDialog, useMessage } from 'naive-ui';
+  import {
+    computed,
+    h,
+    onActivated,
+    onDeactivated,
+    onScopeDispose,
+    reactive,
+    ref,
+    watch,
+  } from 'vue';
+  import { NButton, useDialog, useMessage } from 'naive-ui';
   import { BasicTable, TableAction } from '@/components/Table';
   import { BasicForm, useForm } from '@/components/Form/index';
   import { usePermission } from '@/hooks/web/usePermission';
   import { useDictStore } from '@/store/modules/dict';
+  import { formatToDateTime } from '@/utils/dateUtil';
   import {
     List,
     Retry,
@@ -82,8 +181,11 @@
     RetryURL,
     URLs,
     Stats,
+    ImageStats,
     type CrawlJob,
     type FrontierRow,
+    type ImageBucket,
+    type ImageStatsSummary,
     type PageParams,
   } from '@/api/addons/webSearch/job';
   import URLDetailDrawer from './URLDetailDrawer.vue';
@@ -96,6 +198,7 @@
   const { hasPermission } = usePermission();
   const canList = computed(() => hasPermission(['/webSearch/job/list']));
   const canStats = computed(() => hasPermission(['/webSearch/job/stats']));
+  const canImageStats = computed(() => hasPermission(['/webSearch/job/image-stats']));
   const canURLs = computed(() => hasPermission(['/webSearch/job/urls']));
   const canFailures = computed(() => hasPermission(['/webSearch/job/failed-urls']));
   const canDetail = computed(() => hasPermission(['/webSearch/job/url-detail']));
@@ -105,6 +208,159 @@
   const pageSize = 10;
   const urlPage = ref(1);
   const failurePage = ref(1);
+  const draftJobId = ref<number | null>(null);
+  const imageJobId = ref<number>();
+  const imageBucket = ref<ImageBucket>();
+  const pageActive = ref(true);
+  onActivated(() => (pageActive.value = true));
+  onDeactivated(() => (pageActive.value = false));
+
+  const imageScope = computed(() =>
+    canImageStats.value && pageActive.value
+      ? { siteId: siteId.value, jobId: imageJobId.value }
+      : undefined
+  );
+  let imageRequest: AbortController | undefined;
+  watch(imageScope, () => imageRequest?.abort(), { flush: 'sync' });
+  onScopeDispose(() => imageRequest?.abort());
+  const {
+    data: imageResult,
+    loading: loadingImageStats,
+    error: imageStatsError,
+    reload: loadImageStats,
+  } = useJobQuery(
+    () => imageScope.value,
+    async (scope) => {
+      const controller = new AbortController();
+      imageRequest = controller;
+      try {
+        return { scope, result: await ImageStats(scope, controller.signal) };
+      } finally {
+        if (imageRequest === controller) imageRequest = undefined;
+      }
+    },
+    true
+  );
+  // Keep the cards during a refresh, but never display a different scope's result.
+  const imageStats = computed(() =>
+    imageResult.value?.scope === imageScope.value ? imageResult.value?.result : undefined
+  );
+  const imageSelection = computed(() => imageStats.value?.selection);
+  const imageSummary = computed(() => imageStats.value?.summary);
+  const imageUpdatedAt = computed(() => {
+    const value = imageStats.value?.updatedAt;
+    return value && !Number.isNaN(Date.parse(value)) ? formatToDateTime(value) : value;
+  });
+  const hasImageCoverage = computed(
+    () =>
+      !!imageSummary.value &&
+      (imageSummary.value.coverageComplete || imageSummary.value.coveragePages > 0)
+  );
+  const imageCoverageText = computed(() => {
+    const summary = imageSummary.value;
+    if (!summary) return '未返回图片统计。';
+    if (!hasImageCoverage.value) return '此历史任务没有图片快照；图片数量未知。';
+    return summary.coverageComplete
+      ? `已记录 ${summary.coveragePages} 个 URL 快照。`
+      : `此历史任务仅记录了 ${summary.coveragePages} 个 URL 快照；图片数量仅反映已记录的数据。`;
+  });
+  type ImageMetricKey = Exclude<keyof ImageStatsSummary, 'coverageComplete' | 'coveragePages'>;
+  const imageHeadlineMetrics: { key: ImageMetricKey; label: string }[] = [
+    { key: 'processedPages', label: '已处理页面' },
+    { key: 'candidates', label: '候选图片' },
+    { key: 'inserted', label: '已写入图片' },
+    { key: 'filtered', label: '已过滤图片' },
+  ];
+  const imageFilterMetrics = [
+    { key: 'scopeFiltered', label: '范围限制', bucket: 'scope' },
+    { key: 'robotsFiltered', label: 'robots 规则', bucket: 'robots' },
+    { key: 'qualityFiltered', label: '质量规则', bucket: 'quality' },
+    { key: 'limitFiltered', label: '数量上限', bucket: 'limit' },
+    { key: 'directiveFiltered', label: '页面指令', bucket: 'directive' },
+  ] as const;
+  const imageMetricGroups: {
+    id: string;
+    label: string;
+    metrics: readonly { key: ImageMetricKey; label: string; bucket?: ImageBucket }[];
+  }[] = [
+    { id: 'image-filter-reasons', label: '过滤原因', metrics: imageFilterMetrics },
+    {
+      id: 'other-image-outcomes',
+      label: '重复图片与策略异常',
+      metrics: [
+        { key: 'duplicates', label: '重复图片', bucket: 'duplicates' },
+        { key: 'policyErrorPages', label: '策略错误页', bucket: 'policyError' },
+        { key: 'policyRetryPages', label: '策略重试页' },
+      ],
+    },
+  ];
+  function imageCount(key: ImageMetricKey) {
+    if (
+      key === 'processedPages' ||
+      key === 'policyErrorPages' ||
+      key === 'policyRetryPages' ||
+      hasImageCoverage.value
+    ) {
+      return imageSummary.value?.[key] ?? '未知';
+    }
+    return '未知';
+  }
+
+  const selectedJobId = computed(() => imageSelection.value?.jobId);
+  const selectedSiteId = computed(() => imageSelection.value?.siteId);
+  const resolvingImageSelection = computed(() => loadingImageStats.value && !imageStats.value);
+  const imageSelectionResolved = computed(
+    () => !canImageStats.value || imageStats.value !== undefined
+  );
+  const resultScope = computed(() =>
+    imageSelectionResolved.value
+      ? { siteId: selectedSiteId.value ?? siteId.value, jobId: selectedJobId.value }
+      : undefined
+  );
+  const resultScopeText = computed(() => {
+    if (selectedJobId.value !== undefined)
+      return `任务 #${selectedJobId.value} · 站点 #${selectedSiteId.value}`;
+    if (!imageSelectionResolved.value)
+      return imageStatsError.value ? '无法确定任务范围' : '正在确定任务范围…';
+    return siteId.value === undefined ? '全部站点 · 所有任务' : `站点 #${siteId.value} · 所有任务`;
+  });
+  const imageBucketLabel = computed(() => {
+    if (!imageBucket.value || !imageSelection.value) return undefined;
+    return imageMetricGroups
+      .flatMap((group) => group.metrics)
+      .find((metric) => metric.bucket === imageBucket.value)?.label;
+  });
+  const urlScopeText = computed(() =>
+    imageBucketLabel.value
+      ? `${resultScopeText.value} · 图片筛选：${imageBucketLabel.value}`
+      : resultScopeText.value
+  );
+  function setImageBucket(bucket: ImageBucket | undefined) {
+    if (bucket !== undefined && (!canURLs.value || selectedJobId.value === undefined)) return;
+    imageBucket.value = bucket;
+    urlPage.value = 1;
+  }
+  function resetTaskResults() {
+    setImageBucket(undefined);
+    failurePage.value = 1;
+    detailId.value = undefined;
+  }
+  watch([selectedJobId, selectedSiteId], resetTaskResults);
+  watch(canURLs, (allowed) => {
+    if (!allowed) setImageBucket(undefined);
+  });
+  function selectImageJob(jobId: number | null) {
+    if (!canImageStats.value || (jobId !== null && (!Number.isSafeInteger(jobId) || jobId < 1)))
+      return;
+    draftJobId.value = jobId;
+    const next = jobId ?? undefined;
+    if (next === imageJobId.value) refreshImageStats();
+    else {
+      resetTaskResults();
+      imageJobId.value = next;
+    }
+  }
+
   const {
     data: stats,
     loading: loadingStats,
@@ -115,7 +371,15 @@
     loading: loadingURLs,
     reload: loadURLs,
   } = useJobQuery(
-    () => (canURLs.value ? { siteId: siteId.value, page: urlPage.value, pageSize } : undefined),
+    () =>
+      canURLs.value && resultScope.value
+        ? {
+            ...resultScope.value,
+            imageBucket: resultScope.value.jobId === undefined ? undefined : imageBucket.value,
+            page: urlPage.value,
+            pageSize,
+          }
+        : undefined,
     URLs
   );
   const {
@@ -124,9 +388,28 @@
     reload: loadFailures,
   } = useJobQuery(
     () =>
-      canFailures.value ? { siteId: siteId.value, page: failurePage.value, pageSize } : undefined,
+      canFailures.value && resultScope.value
+        ? { ...resultScope.value, page: failurePage.value, pageSize }
+        : undefined,
     FailedURLs
   );
+
+  const imagePollingActive = computed(() => {
+    const status = imageSelection.value?.status;
+    return (
+      imageScope.value !== undefined &&
+      !imageStatsError.value &&
+      (status === 'queued' || status === 'running')
+    );
+  });
+  function refreshImageStats() {
+    if (imageScope.value && !loadingImageStats.value) loadImageStats();
+  }
+  watch([imagePollingActive, loadingImageStats, imageScope], ([active, loading], _, onCleanup) => {
+    if (!active || loading) return;
+    const timer = setTimeout(refreshImageStats, 10_000);
+    onCleanup(() => clearTimeout(timer));
+  });
   const statsColumns = [
     { title: '站点 ID', key: 'siteId' },
     { title: '待处理', key: 'pending' },
@@ -136,14 +419,35 @@
     { title: '已排除或终止', key: 'excluded' },
     { title: '其中可重试失败', key: 'failed' },
   ];
+  function jobStatusLabel(status: string) {
+    return dict.getLabel('WebSearchJobStatus', status) || status || '未知';
+  }
   const columns = [
-    { title: '任务 ID', key: 'id', width: 90 },
+    {
+      title: '任务 ID',
+      key: 'id',
+      width: 90,
+      render: (row: CrawlJob) =>
+        canImageStats.value
+          ? h(
+              NButton,
+              {
+                text: true,
+                type: 'primary',
+                'aria-label': `查看任务 #${row.id} 的图片抓取统计`,
+                'aria-controls': 'image-stats-panel',
+                onClick: () => selectImageJob(row.id),
+              },
+              () => row.id
+            )
+          : row.id,
+    },
     { title: '站点 ID', key: 'siteId', width: 100 },
     {
       title: '任务状态',
       key: 'status',
       width: 180,
-      render: (row: CrawlJob) => dict.getLabel('WebSearchJobStatus', row.status) || row.status,
+      render: (row: CrawlJob) => jobStatusLabel(row.status),
     },
     { title: '已处理', key: 'processedCount', width: 100 },
     { title: '已索引', key: 'indexedCount', width: 100 },
@@ -201,7 +505,26 @@
         }),
     };
   }
-  const urlColumns = [
+  function renderURLImageStats(row: FrontierRow) {
+    const snapshot = row.imageStats;
+    const reasons = snapshot
+      ? imageFilterMetrics.flatMap(({ key, label }) => {
+          const count = snapshot[key];
+          return count > 0 ? [`${label} ${count}`] : [];
+        })
+      : [];
+    return h('div', [
+      h(
+        'div',
+        snapshot
+          ? `候选 ${snapshot.candidates} · 写入 ${snapshot.inserted} · 过滤 ${snapshot.filtered} · 重复 ${snapshot.duplicates}`
+          : '图片快照未知'
+      ),
+      reasons.length ? h('div', reasons.join(' · ')) : null,
+      row.imagePolicyError ? h('div', '图片策略错误') : null,
+    ]);
+  }
+  const urlColumns = computed(() => [
     ...urlBaseColumns,
     {
       title: '抓取状态',
@@ -224,8 +547,11 @@
       width: 320,
       render: (row: FrontierRow) => row.lastError || '—',
     },
+    ...(canImageStats.value
+      ? [{ title: '图片抓取快照', key: 'imageStats', width: 340, render: renderURLImageStats }]
+      : []),
     urlActions(false),
-  ];
+  ]);
   const failedColumns = [
     ...urlBaseColumns,
     { title: '尝试次数', key: 'attempts', width: 100 },
@@ -290,9 +616,16 @@
     loadStats();
     loadFailures();
     loadURLs();
+    refreshImageStats();
   }
   function applyFilter(values: { siteId?: number }) {
-    siteId.value = values.siteId || undefined;
+    const next = values.siteId || undefined;
+    if (next !== siteId.value) {
+      siteId.value = next;
+      imageJobId.value = undefined;
+      draftJobId.value = null;
+      resetTaskResults();
+    }
     detailId.value = undefined;
     refreshAdminData(true);
   }
@@ -322,3 +655,22 @@
     }
   }
 </script>
+
+<style scoped>
+  .image-stat-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+    gap: 12px;
+  }
+
+  .image-stats-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+
+  .image-stats-controls .n-input-number {
+    width: min(100%, 12rem);
+  }
+</style>

@@ -9,7 +9,7 @@
         :columns="columns"
         :action-column="actionColumn"
         :row-key="rowKey"
-        :scroll-x="1450"
+        :scroll-x="1575"
         :resize-height-offset="-10000"
       >
         <template #tableTitle>
@@ -33,14 +33,17 @@
     :mask-closable="false"
     :closable="!saving"
     :close-on-esc="!saving"
+    content-scrollable
     @update:show="close"
   >
     <n-space v-if="selected" vertical>
-      <strong>#{{ selected.advertiserId }} · {{ selected.brand }} · {{ selected.host }}</strong>
+      <strong class="break-all"
+        >#{{ selected.advertiserId }} · {{ selected.brand }} · {{ selected.host }}</strong
+      >
       <n-text
         >{{ statuses[selected.status] }} {{ selected.id ? ` · 记录 #${selected.id}` : '' }}</n-text
       >
-      <n-descriptions v-if="detail" bordered :column="1">
+      <n-descriptions v-if="detail" bordered :column="2" size="small" label-placement="top">
         <n-descriptions-item label="证明方式">{{ methods[detail.method] }}</n-descriptions-item>
         <n-descriptions-item label="内部凭据编号">{{ detail.reference }}</n-descriptions-item>
         <n-descriptions-item label="处理原因">{{ detail.reason || '—' }}</n-descriptions-item>
@@ -258,7 +261,7 @@
     title: '操作',
     key: 'action',
     fixed: 'right' as const,
-    width: 205,
+    width: 300,
     render(row: Row) {
       const actions = (Object.keys(titles) as Mode[])
         .filter((action) => allowed(action, row))
@@ -338,9 +341,14 @@
     }
   }
 </script>
-<style scoped>
+<style>
   .official-modal {
-    width: min(600px, 96vw);
+    width: min(520px, 94vw);
+    max-height: 82vh;
     overflow-wrap: anywhere;
+  }
+  .official-modal .n-card__content {
+    max-height: 64vh;
+    overflow-y: auto;
   }
 </style>

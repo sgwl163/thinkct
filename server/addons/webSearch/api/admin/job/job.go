@@ -23,7 +23,7 @@ type RetryRes struct {
 }
 type URLsReq struct {
 	g.Meta `path:"/job/urls" method:"get" tags:"抓取任务" summary:"抓取 URL 结果列表"`
-	sysin.FrontierListInp
+	sysin.FrontierImageListInp
 }
 type URLsRes struct {
 	form.PageRes
@@ -57,6 +57,12 @@ type StatsReq struct {
 type StatsRes struct {
 	List []*sysin.FrontierStatsModel `json:"list"`
 }
+type ImageStatsReq struct {
+	g.Meta `path:"/job/image-stats" method:"get" tags:"抓取任务" summary:"查看任务图片采集统计"`
+	sysin.JobImageStatsInp
+}
+type ImageStatsRes struct{ *sysin.JobImageStatsModel }
+
 type CleanupPreviewReq struct {
 	g.Meta `path:"/site/cleanup-preview" method:"get" tags:"搜索站点" summary:"预览不符合当前规则的索引"`
 	SiteID int64 `json:"siteId" v:"required|min:1#站点ID不能为空|站点ID无效"`

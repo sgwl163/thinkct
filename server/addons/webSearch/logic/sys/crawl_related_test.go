@@ -74,6 +74,102 @@ func TestNoIndexRemovesOnlyAffectedURLs(t *testing.T) {
 	}
 }
 
+func TestApplyCrawlResultPersistsZeroAndNoIndexResults(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		page      crawler.Page
+		fetchErr  error
+		wantSave  bool
+		wantState int
+	}{
+		{name: "successful zero images", page: crawler.Page{}, wantSave: true, wantState: frontierDone},
+		{name: "noindex cleanup", page: crawler.Page{NoIndex: true}, fetchErr: crawler.ErrExcluded, wantSave: true, wantState: frontierExcluded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var saved, enqueued, finished bool
+			var state int
+			err := applyCrawlResult(tc.page, tc.fetchErr, crawlResultActions{
+				save:    func() error { saved = true; return nil },
+				enqueue: func() error { enqueued = true; return nil },
+				finish:  func(status int, _ string) error { finished, state = true, status; return nil },
+				retry:   func(error, imagePolicyState) error { return errors.New("unexpected retry") },
+			})
+			if err != nil || !saved || !enqueued || !finished || state != tc.wantState {
+				t.Fatalf("saved=%t enqueued=%t finished=%t state=%d err=%v", saved, enqueued, finished, state, err)
+			}
+		})
+	}
+}
+
+func TestApplyCrawlResultKeepsRetrySeparateFromSavedSnapshot(t *testing.T) {
+	var saveCalls, retryCalls int
+	var gotPolicy imagePolicyState
+	err := applyCrawlResult(crawler.Page{ImageStats: crawler.ImageStats{PolicyError: true}}, crawler.ErrImagePolicyUnavailable, crawlResultActions{
+		save:    func() error { saveCalls++; return nil },
+		enqueue: func() error { return nil },
+		finish:  func(int, string) error { return errors.New("unexpected finish") },
+		retry:   func(_ error, policy imagePolicyState) error { retryCalls++; gotPolicy = policy; return nil },
+	})
+	if err != nil || saveCalls != 0 || retryCalls != 1 || gotPolicy != imagePolicyUnavailable {
+		t.Fatalf("save=%d retry=%d policy=%d err=%v", saveCalls, retryCalls, gotPolicy, err)
+	}
+}
+
+func TestApplyCrawlResultDoesNotFinishAfterSaveFailure(t *testing.T) {
+	saveErr := errors.New("save failed")
+	var retries, finishes int
+	err := applyCrawlResult(crawler.Page{}, nil, crawlResultActions{
+		save:    func() error { return saveErr },
+		enqueue: func() error { return nil },
+		finish:  func(int, string) error { finishes++; return nil },
+		retry: func(got error, policy imagePolicyState) error {
+			retries++
+			if !errors.Is(got, saveErr) || policy != imagePolicyClear {
+				t.Fatalf("retry got=%v policy=%d", got, policy)
+			}
+			return nil
+		},
+	})
+	if err != nil || retries != 1 || finishes != 0 {
+		t.Fatalf("retries=%d finishes=%d err=%v", retries, finishes, err)
+	}
+}
+
+func TestApplyCrawlResultEnqueueFailureRetriesAfterSavedSnapshot(t *testing.T) {
+	enqueueErr := errors.New("enqueue failed")
+	var events []string
+	var retryPolicy imagePolicyState
+	err := applyCrawlResult(crawler.Page{}, nil, crawlResultActions{
+		save:    func() error { events = append(events, "save"); return nil },
+		enqueue: func() error { events = append(events, "enqueue"); return enqueueErr },
+		finish:  func(int, string) error { events = append(events, "finish"); return nil },
+		retry: func(got error, policy imagePolicyState) error {
+			events = append(events, "retry")
+			if !errors.Is(got, enqueueErr) {
+				t.Fatalf("retry error=%v", got)
+			}
+			retryPolicy = policy
+			return nil
+		},
+	})
+	if err != nil || !slices.Equal(events, []string{"save", "enqueue", "retry"}) || retryPolicy != imagePolicyClear {
+		t.Fatalf("events=%v policy=%d err=%v", events, retryPolicy, err)
+	}
+}
+
+func TestApplyCrawlResultDoesNotRetryWhenLeaseWasLost(t *testing.T) {
+	var retries int
+	err := applyCrawlResult(crawler.Page{}, nil, crawlResultActions{
+		save:    func() error { return errFrontierLeaseLost },
+		enqueue: func() error { return nil },
+		finish:  func(int, string) error { return nil },
+		retry:   func(error, imagePolicyState) error { retries++; return nil },
+	})
+	if !errors.Is(err, errFrontierLeaseLost) || retries != 0 {
+		t.Fatalf("err=%v retries=%d", err, retries)
+	}
+}
+
 func TestRelatedResults(t *testing.T) {
 	rows := []sysin.SearchResult{
 		{Title: "搜索教程 - 示例站", URL: "https://example.org/a", SiteName: "示例站"},

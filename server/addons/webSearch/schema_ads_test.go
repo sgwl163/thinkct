@@ -17,8 +17,11 @@ func TestAdsUpgrade(t *testing.T) {
 		Version string
 		Tables  []string
 	}
-	if json.Unmarshal(metadata, &m) != nil || m.Version != "v1.0.6" || len(m.Tables) != 15 {
+	if json.Unmarshal(metadata, &m) != nil || m.Version != "v1.0.12" || len(m.Tables) != 17 {
 		t.Fatal(m)
+	}
+	if ddl := splitDDL(qpWeightDDL); len(ddl) != 1 || !strings.Contains(ddl[0], "ADD COLUMN qp_weight DECIMAL(5,2) NOT NULL DEFAULT 1.00") {
+		t.Fatalf("QP weight upgrade missing: %v", ddl)
 	}
 	ddl := splitDDL(adsDDL)
 	if len(ddl) != 6 {

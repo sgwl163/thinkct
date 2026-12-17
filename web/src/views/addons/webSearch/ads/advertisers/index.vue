@@ -65,7 +65,7 @@
   import { NButton, useDialog, useMessage } from 'naive-ui';
   import AdTable from '../AdTable.vue';
   import AssetInput from '../AssetInput.vue';
-  import { actions, col, dictCol, can, options, localImage, useNavigation } from '../model';
+  import { actions, col, dictCol, can, options, adImageSource, useNavigation } from '../model';
   import { useRouter } from 'vue-router';
   import { List, View, Edit, Status } from '@/api/addons/webSearch/ads/advertisers';
   import type { Advertiser } from '@/api/addons/webSearch/ads/types';
@@ -166,7 +166,7 @@
     const host = f.host.trim().toLowerCase();
     if (!f.brand.trim() || !/^([a-z0-9-]+\.)+[a-z]{2,}$/i.test(host))
       return message.warning('请填写品牌和有效官网主机名');
-    if (f.iconPath && !localImage(f.iconPath)) return message.error('请重新上传本地图标');
+    if (f.iconPath && !adImageSource(f.iconPath)) return message.error('请填写有效的图标地址');
     saving.value = true;
     try {
       const { id, contactOwner, iconPath, status, version } = f;

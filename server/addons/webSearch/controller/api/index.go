@@ -13,6 +13,7 @@ type cIndex struct{}
 
 var _ interface {
 	Search(context.Context, *index.SearchReq) (*index.SearchRes, error)
+	Images(context.Context, *index.ImagesReq) (*index.ImagesRes, error)
 } = (*cIndex)(nil)
 
 func (c *cIndex) Test(ctx context.Context, req *index.TestReq) (*index.TestRes, error) {
